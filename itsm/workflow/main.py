@@ -19,8 +19,11 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from itsm.common.service import (STAFF_ROLES, SYSTEM, Caller, call_service, get_caller, log,
+from itsm.common.service import (SYSTEM, Caller, call_service, get_caller, log, require_perm,
                                  require_role, service_app)
+
+WORK_PERMISSIONS = ("workflow.approve", "workflow.implement")
+STEP_PERMISSION = {"approval": "workflow.approve", "task": "workflow.implement"}
 
 DEFAULT_KEY = "security-approval-network-implementation"
 DEFINITIONS = [{
@@ -29,9 +32,10 @@ DEFINITIONS = [{
     "spec": {
         "steps": [
             {"key": "security_approval", "name": "Security approval", "team": "security",
-             "kind": "approval", "status": "pending_approval"},
+             "kind": "approval", "permission": "workflow.approve", "status": "pending_approval"},
             {"key": "network_implementation", "name": "Network implementation", "team": "network",
-             "kind": "task", "status": "pending_implementation", "working_status": "in_progress"},
+             "kind": "task", "permission": "workflow.implement", "status": "pending_implementation",
+             "working_status": "in_progress"},
         ],
         "completed_status": "resolved",
         "rejected_status": "rejected",
@@ -176,6 +180,13 @@ def _step_index(spec: dict, key: str) -> int:
     return next(i for i, s in enumerate(spec["steps"]) if s["key"] == key)
 
 
+def _check_worker(caller: Caller, task: dict) -> None:
+    """The caller must be on the task's team and hold the step's permission."""
+    if caller.team != task["team"]:
+        raise HTTPException(403, f"This task belongs to the {task['team']} team")
+    require_perm(caller, STEP_PERMISSION[task["kind"]])
+
+
 async def _locked_task(conn, task_id: int) -> tuple[dict, dict]:
     task = await (await conn.execute("SELECT * FROM workflow.tasks WHERE id = %s FOR UPDATE", (task_id,))).fetchone()
     if not task:
@@ -237,9 +248,9 @@ async def task_queue(
     status: str = "open,in_progress",
     mine: bool = False,
 ):
-    require_role(caller, *STAFF_ROLES)
-    team = team or caller.role
-    if caller.role != "system" and team != caller.role:
+    require_perm(caller, *WORK_PERMISSIONS)
+    team = team or caller.team
+    if caller.role != "system" and team != caller.team:
         raise HTTPException(403, "You can only see your own team's queue")
     sql = """SELECT t.*, i.ticket_type, i.ticket_id, i.ticket_number, i.title, i.priority,
                     i.requester, i.requester_name, i.created_at AS ticket_created_at
@@ -256,8 +267,8 @@ async def task_queue(
 
 @app.get("/stats")
 async def stats(caller: Caller = Depends(get_caller)):
-    require_role(caller, *STAFF_ROLES)
-    team = caller.role
+    require_perm(caller, *WORK_PERMISSIONS)
+    team = caller.team
     async with pool.connection() as conn:
         row = await (await conn.execute(
             """SELECT count(*) FILTER (WHERE status = 'open')                    AS open,
@@ -275,8 +286,7 @@ async def start_task(task_id: int, caller: Caller = Depends(get_caller)):
     async with pool.connection() as conn:
         async with conn.transaction():
             task, inst = await _locked_task(conn, task_id)
-            if caller.role != task["team"]:
-                raise HTTPException(403, f"This task belongs to the {task['team']} team")
+            _check_worker(caller, task)
             if task["kind"] != "task" or task["status"] != "open" or inst["state"] != "running":
                 raise HTTPException(409, "This task can't be started")
             spec = await _spec(conn, inst["definition_key"])
@@ -296,8 +306,7 @@ async def decide(task_id: int, body: DecisionIn, caller: Caller = Depends(get_ca
     async with pool.connection() as conn:
         async with conn.transaction():
             task, inst = await _locked_task(conn, task_id)
-            if caller.role != task["team"]:
-                raise HTTPException(403, f"This task belongs to the {task['team']} team")
+            _check_worker(caller, task)
             if task["status"] not in ("open", "in_progress") or inst["state"] != "running":
                 raise HTTPException(409, "This task has already been actioned")
             allowed = {"approval": ("approve", "reject"), "task": ("complete",)}[task["kind"]]

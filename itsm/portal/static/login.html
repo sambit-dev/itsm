@@ -11,8 +11,10 @@
     <div class="card login-card">
       <div class="card-body">
         <div class="brand"><div class="brand-mark">IT</div><div>IT Service Management<small>Sign in to your portal</small></div></div>
+        <div id="sso" class="grid" style="gap:8px;margin-bottom:6px"></div>
+        <div id="sso-sep" class="muted small" style="display:none;text-align:center;margin:10px 0">or sign in with an ITSM account</div>
         <form class="form" id="login">
-          <label>Username <input name="username" autocomplete="username" required autofocus></label>
+          <label>Username <input name="username" autocomplete="username" required></label>
           <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
           <div class="error-msg" id="err" role="alert"></div>
           <button class="btn primary" type="submit" id="go" style="justify-content:center">Sign in</button>
@@ -21,11 +23,26 @@
           <div><span class="sw" style="background:#2456d3"></span>Employees raise and track incidents, requests and changes</div>
           <div><span class="sw" style="background:#b4410f"></span>Security reviews and approves every ticket</div>
           <div><span class="sw" style="background:#0d7468"></span>Network implements approved work</div>
+          <div><span class="sw" style="background:#5b3fb8"></span>Admins manage access, sign-in and request forms</div>
         </div>
       </div>
     </div>
   </div>
   <script>
+    const params = new URLSearchParams(location.search);
+    if (params.get('error')) document.getElementById('err').textContent = params.get('error');
+    const ICONS = { entra: '⊞', google: 'G', okta: 'O', oidc: '⇥' };
+    fetch('/auth/providers').then((r) => r.ok ? r.json() : []).then((list) => {
+      const box = document.getElementById('sso');
+      for (const p of list) {
+        const a = document.createElement('a');
+        a.className = 'btn'; a.style.justifyContent = 'center';
+        a.href = `/auth/oidc/${encodeURIComponent(p.id)}/login`;
+        a.textContent = `${ICONS[p.kind] || '⇥'}  Sign in with ${p.name}`;
+        box.append(a);
+      }
+      if (list.length) document.getElementById('sso-sep').style.display = 'block';
+    }).catch(() => {});
     const form = document.getElementById('login');
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

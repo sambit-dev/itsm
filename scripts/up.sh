@@ -36,18 +36,31 @@ docker image inspect "$PG_IMAGE" >/dev/null 2>&1 \
 echo ">> Loading images into kind"
 kind load docker-image "itsm:$VERSION" "$PG_IMAGE" --name "$CLUSTER"
 
-# Keep the existing account passwords if we have them (the chart would otherwise generate).
-EXTRA=()
-if [[ -s .secrets/users.json ]]; then
-  USERS_VALUES="$(mktemp)"; chmod 600 "$USERS_VALUES"
-  python3 -c 'import json; print(json.dumps({"auth": {"seedUsers": json.load(open(".secrets/users.json"))}}))' > "$USERS_VALUES"
-  EXTRA=(-f "$USERS_VALUES")
-fi
+# Private values: existing account passwords (new default accounts get generated ones)
+# and the local model's API key for the AI assistant.
+LOCAL_VALUES="$(mktemp)"; chmod 600 "$LOCAL_VALUES"
+LLM_KEY_FILE="${LLM_KEY_FILE:-../model-testing/local/.api-key}"
+python3 - "$LOCAL_VALUES" "$LLM_KEY_FILE" <<'PY'
+import json, os, re, sys
+out, key_file = sys.argv[1], sys.argv[2]
+defaults = []  # seedUsers from the chart's values.yaml (flow-style lines)
+for line in open("charts/itsm/values.yaml"):
+    m = re.match(r"\s*- \{ username: (\S+), name: ([^,]+), role: (\S+), password", line)
+    if m:
+        defaults.append({"username": m[1], "name": m[2].strip(), "role": m[3], "password": ""})
+known = json.load(open(".secrets/users.json")) if os.path.exists(".secrets/users.json") else []
+have = {u["username"] for u in known}
+values = {"auth": {"seedUsers": known + [u for u in defaults if u["username"] not in have]}}
+if os.path.exists(key_file):
+    values["assistant"] = {"llm": {"apiKey": open(key_file).read().strip()}}
+json.dump(values, open(out, "w"))
+PY
+EXTRA=(-f "$LOCAL_VALUES")
 
 echo ">> helm upgrade --install $RELEASE (namespace $NS)"
 helm upgrade --install "$RELEASE" charts/itsm --kube-context "$CTX" -n "$NS" --create-namespace \
   -f deploy/kind-values.yaml "${EXTRA[@]}" --set image.tag="$VERSION" --wait --timeout 10m
-[[ -n "${USERS_VALUES:-}" ]] && rm -f "$USERS_VALUES"
+rm -f "$LOCAL_VALUES"
 # Same tag, new build: restart so the pods run the image just loaded.
 kubectl --context "$CTX" -n "$NS" rollout restart deploy -l app.kubernetes.io/instance="$RELEASE" >/dev/null
 kubectl --context "$CTX" -n "$NS" rollout status deploy -l app.kubernetes.io/instance="$RELEASE" --timeout=5m >/dev/null

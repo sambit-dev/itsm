@@ -5,11 +5,11 @@
 name: itsm
 
 x-itsm: &itsm
-  image: ${ITSM_IMAGE:-itsm:0.1.0}
+  image: ${ITSM_IMAGE:-itsm:0.2.0}
   build:
     context: .
     args:
-      VERSION: ${ITSM_VERSION:-0.1.0}
+      VERSION: ${ITSM_VERSION:-0.2.0}
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -26,6 +26,7 @@ x-env: &env
   CHANGE_URL: http://change:8000
   WORKFLOW_URL: http://workflow:8000
   KNOWLEDGE_URL: http://knowledge:8000
+  ASSISTANT_URL: http://assistant:8000
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 services:
@@ -52,6 +53,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?run scripts/gen-env.sh}
       SEED_USERS: ${SEED_USERS:?run scripts/gen-env.sh}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     ports:
       - "${ITSM_PORT:-3002}:8000"
 
@@ -70,6 +72,16 @@ services:
   knowledge:
     <<: *itsm
     environment: { <<: *env, SERVICE: knowledge }
+  # AI assistant for request templates: any OpenAI-compatible API (set LLM_* in .env).
+  assistant:
+    <<: *itsm
+    environment:
+      <<: *env
+      SERVICE: assistant
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
 
 volumes:
   pgdata:

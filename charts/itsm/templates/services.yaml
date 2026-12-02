@@ -1,5 +1,5 @@
 {{- /* One Deployment + Service per microservice, all from the same image. */}}
-{{- range $component := list "portal" "incident" "request" "change" "workflow" "knowledge" }}
+{{- range $component := list "portal" "incident" "request" "change" "workflow" "knowledge" "assistant" }}
 {{- $svc := index $.Values.services $component }}
 ---
 apiVersion: apps/v1
@@ -48,6 +48,13 @@ spec:
                 secretKeyRef:
                   name: {{ $.Values.externalDatabase.existingSecret }}
                   key: {{ $.Values.externalDatabase.existingSecretKey }}
+            {{- end }}
+            {{- if and (eq $component "assistant") $.Values.assistant.llm.existingSecret }}
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.assistant.llm.existingSecret }}
+                  key: {{ $.Values.assistant.llm.existingSecretKey }}
             {{- end }}
           envFrom:
             - configMapRef:

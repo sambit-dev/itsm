@@ -7,13 +7,13 @@ the engine then drives the ticket status through /internal/tickets/{id}/status.
 
 import os
 from dataclasses import dataclass
-from typing import Callable
+from typing import Awaitable, Callable
 
 from fastapi import Depends, HTTPException, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, create_model
 
-from .service import Caller, call_service, get_caller, log, require_role, service_app
+from .service import Caller, call_service, get_caller, log, require_perm, require_role, service_app
 
 STATUSES = ("new", "pending_approval", "pending_implementation", "in_progress",
             "resolved", "rejected", "cancelled")
@@ -25,7 +25,12 @@ class TicketKind:
     prefix: str                     # "INC"
     label: str                      # "Incident"
     details_model: type[BaseModel]  # type-specific fields
-    priority: Callable[[BaseModel], str]  # -> "P1".."P4"
+    priority: Callable[[BaseModel], str] | None = None  # -> "P1".."P4"
+    # Optional async hook (details, pool) -> (stored details dict, priority); overrides
+    # details_model.model_dump + priority, e.g. to validate against a request template.
+    prepare: Callable[[BaseModel, object], Awaitable[tuple[dict, str]]] | None = None
+    extra_schema_sql: str = ""
+    on_startup: Callable[[object], Awaitable[None]] | None = None
 
 
 class CommentIn(BaseModel):
@@ -70,7 +75,9 @@ def build_ticket_service(kind: TicketKind):
     );
     CREATE INDEX IF NOT EXISTS comments_ticket_idx ON {s}.comments (ticket_id, created_at);
     """
-    app, pool = service_app(f"{kind.label} service", s, schema_sql)
+    app, pool = service_app(f"{kind.label} service", s, schema_sql + kind.extra_schema_sql,
+                            on_startup=kind.on_startup)
+    app.state.pool = pool
     workflow_url = os.environ["WORKFLOW_URL"].rstrip("/")
 
     NewTicket = create_model(
@@ -86,19 +93,23 @@ def build_ticket_service(kind: TicketKind):
     async def load(ticket_id: int, caller: Caller) -> dict:
         async with pool.connection() as conn:
             row = await (await conn.execute(f"SELECT * FROM {s}.tickets WHERE id = %s", (ticket_id,))).fetchone()
-        if not row or (not caller.is_staff and row["requester"] != caller.username):
+        if not row or (not caller.can("ticket.view_all") and row["requester"] != caller.username):
             raise HTTPException(404, f"{kind.label} not found")
         return row
 
     @app.post("/tickets", status_code=201)
     async def create_ticket(body: NewTicket, caller: Caller = Depends(get_caller)):  # type: ignore[valid-type]
-        priority = kind.priority(body.details)
+        require_perm(caller, "ticket.create")
+        if kind.prepare:
+            details, priority = await kind.prepare(body.details, pool)
+        else:
+            details, priority = body.details.model_dump(mode="json"), kind.priority(body.details)
         async with pool.connection() as conn:
             row = await (await conn.execute(
                 f"""INSERT INTO {s}.tickets (number, title, description, details, priority, requester, requester_name)
                     VALUES (%s || lpad(nextval('{s}.number_seq')::text, 7, '0'), %s, %s, %s, %s, %s, %s)
                     RETURNING *""",
-                (kind.prefix, body.title, body.description, Jsonb(body.details.model_dump(mode="json")),
+                (kind.prefix, body.title, body.description, Jsonb(details),
                  priority, caller.username, caller.name),
             )).fetchone()
         try:
@@ -124,7 +135,7 @@ def build_ticket_service(kind: TicketKind):
         limit: int = Query(200, ge=1, le=500),
     ):
         where, params = [], []
-        if mine or not caller.is_staff:
+        if mine or not caller.can("ticket.view_all"):
             where.append("requester = %s")
             params.append(caller.username)
         if status:

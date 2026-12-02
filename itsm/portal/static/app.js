@@ -1,8 +1,10 @@
 // ITSM portal front end: one script for the user, security and network portals.
 'use strict';
 
-const ROLE = location.pathname.split('/')[2];          // user | security | network
-const STAFF = ROLE === 'security' || ROLE === 'network';
+const ROLE = location.pathname.split('/')[2];          // the user's team: user | security | network | admin
+let ME = null;                                         // /auth/me: name, role, team, permissions
+let STAFF = false;                                     // may see every ticket
+const can = (perm) => !!ME?.permissions.includes(perm);
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const main = $('#main');
@@ -14,6 +16,10 @@ const PORTALS = {
               nav: [['queue', 'Approval queue'], ['all', 'All tickets'], ['kb', 'Knowledge']] },
   network:  { name: 'Network portal', home: 'queue',
               nav: [['queue', 'Implementation queue'], ['all', 'All tickets'], ['kb', 'Knowledge']] },
+  admin:    { name: 'Admin portal', home: 'users',
+              nav: [['users', 'Users', 'admin.users'], ['roles', 'Roles', 'admin.roles'],
+                    ['idp', 'Sign-in providers', 'admin.identity'], ['templates', 'Request templates', 'admin.templates'],
+                    ['all', 'All tickets', 'ticket.view_all'], ['audit', 'Audit log', 'admin.audit']] },
 };
 const TYPES = {
   incident: { label: 'Incident', icon: '!', blurb: 'Something is broken or not working as it should.' },
@@ -43,7 +49,7 @@ const FIELD_LABELS = {
   category: 'Category', affected_service: 'Affected service', impact: 'Impact', urgency: 'Urgency',
   item: 'Item', justification: 'Business justification', needed_by: 'Needed by',
   change_type: 'Change type', risk: 'Risk', affected_ci: 'Affected system', implementation_plan: 'Implementation plan',
-  rollback_plan: 'Rollback plan', planned_start: 'Planned start', planned_end: 'Planned end',
+  rollback_plan: 'Rollback plan', planned_start: 'Planned start', planned_end: 'Planned end', form: 'Form',
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -104,7 +110,9 @@ function formData(form) {
 
 const routes = [
   [/^new$/, () => viewNew()],
-  [/^new\/(incident|request|change)$/, (m) => viewNewForm(m[1])],
+  [/^new\/request$/, () => viewCatalogue()],
+  [/^new\/request\/([a-z0-9-]+)$/, (m) => viewNewForm('request', m[1])],
+  [/^new\/(incident|change)$/, (m) => viewNewForm(m[1])],
   [/^(mine|all)$/, (m) => viewList(m[1])],
   [/^queue$/, () => viewQueue()],
   [/^ticket\/(incident|request|change)\/(\d+)$/, (m) => viewTicket(m[1], +m[2])],
@@ -112,11 +120,20 @@ const routes = [
   [/^kb\/new$/, () => viewKbForm()],
   [/^kb\/(\d+)$/, (m) => viewArticle(+m[1])],
   [/^kb\/(\d+)\/edit$/, (m) => viewKbForm(+m[1])],
+  [/^users$/, () => viewUsers()],
+  [/^roles$/, () => viewRoles()],
+  [/^idp$/, () => viewIdps()],
+  [/^idp\/(new|[a-z][a-z0-9-]+)$/, (m) => viewIdpForm(m[1])],
+  [/^templates$/, () => viewTemplates()],
+  [/^templates\/assistant$/, () => viewAssistant()],
+  [/^templates\/(new|[a-z][a-z0-9-]+)$/, (m) => viewTemplateForm(m[1])],
+  [/^audit$/, () => viewAudit()],
 ];
 
 async function render() {
   const path = location.hash.replace(/^#\/?/, '') || PORTALS[ROLE].home;
   const top = path.split('/')[0] === 'ticket' ? (STAFF ? 'all' : 'mine') : path.split('/')[0];
+  if (path.split('/')[0] === 'new' && !can('ticket.create')) { location.hash = `#/${PORTALS[ROLE].home}`; return; }
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === top));
   for (const [re, view] of routes) {
     const m = path.match(re);
@@ -170,15 +187,7 @@ function typeFields(type) {
       <label>Who is affected? <select name="impact">${options('impact', 3)}</select></label>
       <label>How urgent is it? <select name="urgency">${options('urgency_num', 3)}</select></label>
     </div>`;
-  if (type === 'request') return `
-    <div class="row">
-      <label>What do you need? <select name="item">${options('item', 'firewall_rule')}</select></label>
-      <label>Urgency <select name="urgency">${options('urgency', 'medium')}</select></label>
-    </div>
-    <div class="row">
-      <label>Needed by <span class="hint">optional</span><input type="date" name="needed_by"></label><div></div>
-    </div>
-    <label>Business justification <textarea name="justification" maxlength="2000" placeholder="Why is this needed, and for how long?"></textarea></label>`;
+  if (type === 'request') return `<label>Urgency <select name="urgency">${options('urgency', 'medium')}</select></label>`;
   return `
     <div class="row">
       <label>Change type <select name="change_type">${options('change_type', 'normal')}</select></label>
@@ -193,14 +202,50 @@ function typeFields(type) {
     <label>Rollback plan <textarea name="rollback_plan" maxlength="5000" required></textarea></label>`;
 }
 
-function viewNewForm(type) {
-  const c = TYPES[type];
+async function viewCatalogue() {
+  const templates = await api('request/templates');
+  const groups = {};
+  for (const t of templates) (groups[t.category] ||= []).push(t);
   main.innerHTML = `
     <div class="page-head"><div><a href="#/new" class="small">← All ticket types</a>
-      <h1 style="margin-top:6px">New ${c.label.toLowerCase()}</h1><p class="muted">${c.blurb}</p></div></div>
+      <h1 style="margin-top:6px">What do you need?</h1><p class="muted">Pick the form that fits; Security reviews every request.</p></div></div>
+    ${Object.entries(groups).map(([cat, list]) => `
+      <h3 class="muted" style="margin:18px 0 10px;text-transform:capitalize">${esc(cat)}</h3>
+      <div class="grid cols-3">${list.map((t) => `
+        <a class="card type-card" href="#/new/request/${esc(t.key)}" style="text-decoration:none">
+          <h2 style="font-size:15px">${esc(t.name)}</h2><div class="muted small">${esc(t.description || '')}</div></a>`).join('')}
+      </div>`).join('') || '<div class="card empty">No request forms are available yet.</div>'}`;
+}
+
+function templateField(f) {
+  const req = f.required ? ' required' : '';
+  const hint = f.help ? `<span class="hint">${esc(f.help)}</span>` : '';
+  const ph = f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : '';
+  const name = `f_${esc(f.key)}`;
+  const control = {
+    textarea: `<textarea name="${name}"${req}${ph} maxlength="5000"></textarea>`,
+    select: `<select name="${name}"${req}><option value="">Choose…</option>${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`,
+    number: `<input type="number" step="any" name="${name}"${req}${ph}>`,
+    date: `<input type="date" name="${name}"${req}>`,
+    email: `<input type="email" name="${name}"${req}${ph}>`,
+    checkbox: `<input type="checkbox" name="${name}" value="true"${req}>`,
+  }[f.type] || `<input name="${name}"${req}${ph} maxlength="1000">`;
+  if (f.type === 'checkbox') return `<label class="inline">${control} ${esc(f.label)}${f.required ? ' *' : ''} ${hint}</label>`;
+  return `<label>${esc(f.label)}${f.required ? ' *' : ''} ${hint}${control}</label>`;
+}
+
+async function viewNewForm(type, templateKey) {
+  const c = TYPES[type];
+  const tpl = templateKey ? await api(`request/templates/${templateKey}`) : null;
+  main.innerHTML = `
+    <div class="page-head"><div><a href="#/new${tpl ? '/request' : ''}" class="small">← ${tpl ? 'All request forms' : 'All ticket types'}</a>
+      <h1 style="margin-top:6px">${tpl ? esc(tpl.name) : `New ${c.label.toLowerCase()}`}</h1>
+      <p class="muted">${tpl ? esc(tpl.description || c.blurb) : c.blurb}</p></div></div>
     <div class="split">
       <form class="card card-body form" id="ticket-form">
-        <label>Short summary <input name="title" required minlength="3" maxlength="200" autofocus></label>
+        <label>Short summary <input name="title" required minlength="3" maxlength="200" autofocus
+          ${tpl ? `value="${esc(tpl.name)}: "` : ''}></label>
+        ${tpl ? tpl.fields.map(templateField).join('') : ''}
         ${typeFields(type)}
         <label>Description <span class="hint">what happened, what you expected, anything you've tried</span>
           <textarea name="description" maxlength="10000"></textarea></label>
@@ -226,6 +271,11 @@ function viewNewForm(type) {
       const { title, description = '', ...details } = formData(form);
       for (const k of ['impact']) if (details[k]) details[k] = +details[k];
       if (type === 'incident') details.urgency = +details.urgency;
+      if (tpl) {
+        const fields = {};
+        for (const [k, v] of Object.entries(details)) if (k.startsWith('f_')) { fields[k.slice(2)] = v; delete details[k]; }
+        Object.assign(details, { template: tpl.key, fields });
+      }
       const t = await api(`${type}/tickets`, { method: 'POST', body: { title, description, details } });
       toast(`${t.number} submitted. It's now waiting for security approval.`);
       go(`ticket/${type}/${t.id}`);
@@ -358,6 +408,7 @@ function stepper(wf, ticket) {
 
 function fieldValue(key, value) {
   if (value === null || value === undefined || value === '') return '<span class="muted">—</span>';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (key === 'impact') return esc(optionLabel('impact', value));
   if (key === 'urgency' && typeof value === 'number') return esc(optionLabel('urgency_num', value));
   if (key in OPTIONS) return esc(optionLabel(key, value));
@@ -394,7 +445,7 @@ function activity(wf, comments) {
 
 function actionPanel(wf, ticket, me) {
   const task = (wf?.tasks || []).find((t) => ['open', 'in_progress'].includes(t.status));
-  if (STAFF && task && task.team === ROLE) {
+  if (task && task.team === ROLE && can(task.kind === 'approval' ? 'workflow.approve' : 'workflow.implement')) {
     if (task.kind === 'approval') return `
       <div class="card action-panel"><div class="card-head"><h2>Security review</h2>${prio(ticket.priority)}</div>
         <div class="card-body form">
@@ -425,7 +476,11 @@ async function viewTicket(type, id) {
     api(`${type}/tickets/${id}`), api(`${type}/tickets/${id}/comments`),
     api(`workflow/instances/by-ticket/${type}/${id}`).catch(() => null), api_me(),
   ]);
-  const details = Object.entries(ticket.details || {});
+  const raw = { ...(ticket.details || {}) };
+  const answers = Array.isArray(raw.answers) ? raw.answers : [];
+  delete raw.answers; delete raw.template;
+  if (raw.template_name) { raw.form = raw.template_name; delete raw.template_name; }
+  const details = [...Object.entries(raw), ...answers.map((a) => [a.label, a.value])];
   main.innerHTML = `
     <div class="page-head" style="display:block"><a href="#/${STAFF ? (location.hash.includes('queue') ? 'queue' : 'all') : 'mine'}" class="small"
       onclick="history.length > 1 && (event.preventDefault(), history.back())">← Back</a></div>
@@ -511,7 +566,7 @@ function kbList(items) {
 async function viewKb() {
   main.innerHTML = `
     <div class="page-head"><div><h1>Knowledge base</h1><p class="muted">Answers and how-tos from the Security and Network teams.</p></div>
-      ${STAFF ? '<a class="btn primary" href="#/kb/new">New article</a>' : ''}</div>
+      ${can('knowledge.write') ? '<a class="btn primary" href="#/kb/new">New article</a>' : ''}</div>
     <div class="card"><div class="toolbar">
         <input type="search" id="q" placeholder="Search articles" style="max-width:360px">
         <select id="cat"><option value="">All categories</option>${options('kb_category', '')}</select></div>
@@ -534,16 +589,16 @@ async function viewArticle(id) {
     <article class="card"><div class="card-body">
       <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><span class="mono muted">${esc(a.number)}</span>
         <span class="tag">${esc(optionLabel('kb_category', a.category))}</span>${a.status === 'draft' ? '<span class="tag">Draft</span>' : ''}</div>
-      <div class="ticket-head"><h1>${esc(a.title)}</h1>${STAFF ? `<a class="btn small" href="#/kb/${a.id}/edit">Edit</a>` : ''}</div>
+      <div class="ticket-head"><h1>${esc(a.title)}</h1>${can('knowledge.write') ? `<a class="btn small" href="#/kb/${a.id}/edit">Edit</a>` : ''}</div>
       <div class="muted small" style="margin:6px 0 18px">By ${esc(a.author_name)} · updated ${fmtDate(a.updated_at)} · ${a.views} views</div>
       <div class="prose-blocks">${a.body.split(/\n{2,}/).map((p) => `<p>${esc(p)}</p>`).join('')}</div>
       ${a.tags.length ? `<div class="actions" style="margin-top:8px">${a.tags.map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}</div>` : ''}
-      ${STAFF ? '' : `<div class="muted small" style="margin-top:20px">Didn't solve it? <a href="#/new">Raise a ticket</a>.</div>`}
+      ${can('ticket.create') && !STAFF ? `<div class="muted small" style="margin-top:20px">Didn't solve it? <a href="#/new">Raise a ticket</a>.</div>` : ''}
     </div></article>`;
 }
 
 async function viewKbForm(id) {
-  const a = id ? await api(`knowledge/articles/${id}`) : { title: '', body: '', category: ROLE, tags: [], status: 'published' };
+  const a = id ? await api(`knowledge/articles/${id}`) : { title: '', body: '', category: ['security', 'network'].includes(ROLE) ? ROLE : 'how-to', tags: [], status: 'published' };
   main.innerHTML = `
     <div class="page-head"><div><a href="#/kb${id ? `/${id}` : ''}" class="small">← Back</a>
       <h1 style="margin-top:6px">${id ? 'Edit article' : 'New article'}</h1></div></div>
@@ -570,18 +625,438 @@ async function viewKbForm(id) {
   });
 }
 
+// ── Admin portal ─────────────────────────────────────────────────────────────
+
+const TEAM_LABEL = { user: 'Employee portal', security: 'Security portal', network: 'Network portal', admin: 'Admin portal' };
+let ADMIN_META = null;
+async function adminMeta() { return (ADMIN_META ||= await api('admin/meta')); }
+
+function showSecret(title, text, note) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'card';
+  dlg.style.cssText = 'max-width:440px;width:calc(100% - 32px);padding:0;border:1px solid var(--border);color:var(--text);background:var(--surface)';
+  dlg.innerHTML = `<div class="card-head"><h2>${esc(title)}</h2></div><div class="card-body form">
+    <div class="secret-box">${esc(text)}</div><div class="muted small">${esc(note)}</div>
+    <div class="actions"><button class="btn" data-copy>Copy</button><button class="btn primary" data-close>Done</button></div></div>`;
+  document.body.append(dlg);
+  $('[data-copy]', dlg).onclick = () => navigator.clipboard?.writeText(text).then(() => toast('Copied'));
+  $('[data-close]', dlg).onclick = () => { dlg.close(); dlg.remove(); };
+  dlg.showModal();
+}
+
+async function viewUsers() {
+  const [users, roles] = await Promise.all([api('admin/users'), api('admin/roles')]);
+  const roleOpts = (sel) => roles.map((r) => `<option value="${esc(r.key)}"${r.key === sel ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Users</h1><p class="muted">Accounts, their roles and how they sign in. Role changes apply within seconds.</p></div>
+      <button class="btn primary" id="add">Add user</button></div>
+    <form class="card card-body form" id="new-user" style="display:none;margin-bottom:16px">
+      <div class="row"><label>Username <input name="username" required pattern="[a-z0-9][a-z0-9._@-]{1,59}" placeholder="e.g. j.smith"></label>
+        <label>Full name <input name="name" required></label></div>
+      <div class="row"><label>Email <span class="hint">optional</span><input name="email" type="email"></label>
+        <label>Role <select name="role">${roleOpts('user')}</select></label></div>
+      <div class="muted small">A password is generated and shown once. People who sign in with Microsoft Entra ID or another provider are created automatically instead.</div>
+      <div class="actions"><button class="btn primary" type="submit">Create user</button><button class="btn" type="button" id="cancel">Cancel</button></div>
+    </form>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Signs in with</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead><tbody>
+      ${users.map((u) => `<tr data-user="${esc(u.username)}">
+        <td><div style="font-weight:600">${esc(u.name)}</div><div class="muted small">${esc(u.username)}${u.email && u.email !== u.username ? ` · ${esc(u.email)}` : ''}</div></td>
+        <td><select data-role style="width:auto">${roleOpts(u.role)}</select><div class="muted small">${esc(TEAM_LABEL[u.team] || '')}</div></td>
+        <td>${u.auth_source === 'local' ? 'ITSM password' : `<span class="tag">${esc(u.auth_source)}</span>`}</td>
+        <td class="muted">${u.last_login ? ago(u.last_login) : 'never'}</td>
+        <td><span class="dot-status ${u.disabled ? 'off' : 'on'}"></span>${u.disabled ? 'Disabled' : 'Active'}</td>
+        <td class="actions" style="justify-content:flex-end">
+          ${u.auth_source === 'local' ? '<button class="btn small" data-reset>Reset password</button>' : ''}
+          ${u.username === ME.username ? '' : `<button class="btn small ${u.disabled ? '' : 'danger'}" data-toggle>${u.disabled ? 'Enable' : 'Disable'}</button>`}
+        </td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  const form = $('#new-user');
+  $('#add').onclick = () => { form.style.display = 'grid'; form.username.focus(); };
+  $('#cancel').onclick = () => { form.style.display = 'none'; };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    guarded($('button[type=submit]', form), async () => {
+      const res = await api('admin/users', { method: 'POST', body: formData(form) });
+      await viewUsers();
+      showSecret(`Password for ${res.username}`, res.password, 'Shown only once. Ask them to keep it safe.');
+    });
+  });
+  $$('tr[data-user]').forEach((tr) => {
+    const username = tr.dataset.user;
+    $('[data-role]', tr).addEventListener('change', async (e) => {
+      try { await api(`admin/users/${username}`, { method: 'PATCH', body: { role: e.target.value } }); toast(`${username} is now ${e.target.selectedOptions[0].text}`); await viewUsers(); }
+      catch (err) { toast(err.message, 'error'); await viewUsers(); }
+    });
+    $('[data-reset]', tr)?.addEventListener('click', (e) => guarded(e.target, async () => {
+      if (!confirm(`Generate a new password for ${username}? The old one stops working.`)) return;
+      const res = await api(`admin/users/${username}/reset-password`, { method: 'POST' });
+      showSecret(`New password for ${username}`, res.password, 'Shown only once.');
+    }));
+    $('[data-toggle]', tr)?.addEventListener('click', (e) => guarded(e.target, async () => {
+      const disable = e.target.textContent === 'Disable';
+      await api(`admin/users/${username}`, { method: 'PATCH', body: { disabled: disable } });
+      toast(`${username} ${disable ? 'disabled' : 'enabled'}`);
+      await viewUsers();
+    }));
+  });
+}
+
+async function viewRoles() {
+  const [roles, meta] = await Promise.all([api('admin/roles'), adminMeta()]);
+  const perms = Object.entries(meta.permissions);
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Roles</h1><p class="muted">What each role may do. The team decides which portal its members use and which queue they work.</p></div>
+      <button class="btn primary" id="add">New role</button></div>
+    <form class="card card-body form" id="new-role" style="display:none;margin-bottom:16px">
+      <div class="row"><label>Name <input name="name" required placeholder="e.g. Security lead"></label>
+        <label>Key <span class="hint">lowercase, used in mappings</span><input name="key" required pattern="[a-z][a-z0-9-]{1,39}" placeholder="security-lead"></label></div>
+      <div class="row"><label>Team <select name="team">${Object.entries(meta.teams).map(([k, d]) => `<option value="${k}">${esc(TEAM_LABEL[k])}: ${esc(d.split(':')[1] || d)}</option>`).join('')}</select></label>
+        <label>Description <input name="description"></label></div>
+      <div class="grid cols-3" style="gap:6px">${perms.map(([p, d]) => `<label class="inline" title="${esc(d)}"><input type="checkbox" name="perm" value="${p}"> ${esc(p)}</label>`).join('')}</div>
+      <div class="actions"><button class="btn primary" type="submit">Create role</button><button class="btn" type="button" id="cancel">Cancel</button></div>
+    </form>
+    <div class="card"><div class="table-wrap"><table class="matrix"><thead><tr><th class="perm">Permission</th>
+      ${roles.map((r) => `<th class="c" title="${esc(r.description)}"><div style="text-transform:none;color:var(--text);font-size:13px">${esc(r.name)}</div>
+        <div style="text-transform:none;font-weight:400">${esc(TEAM_LABEL[r.team])} · ${r.users} user${r.users === 1 ? '' : 's'}</div>
+        ${r.builtin ? '<span class="tag">built-in</span>' : `<button class="btn small danger" data-del="${esc(r.key)}" style="margin-top:4px">Delete</button>`}</th>`).join('')}
+    </tr></thead><tbody>
+      ${perms.map(([p, d]) => `<tr><th class="perm">${esc(p)}<small>${esc(d)}</small></th>
+        ${roles.map((r) => `<td class="c"><input type="checkbox" data-role="${esc(r.key)}" data-perm="${p}"${r.permissions.includes(p) ? ' checked' : ''}
+          aria-label="${esc(r.name)}: ${esc(p)}"></td>`).join('')}</tr>`).join('')}
+    </tbody></table></div></div>`;
+  const form = $('#new-role');
+  $('#add').onclick = () => { form.style.display = 'grid'; form.name.focus(); };
+  $('#cancel').onclick = () => { form.style.display = 'none'; };
+  form.name.addEventListener('input', () => { if (!form.key.dataset.touched) form.key.value = form.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); });
+  form.key.addEventListener('input', () => { form.key.dataset.touched = '1'; });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    guarded($('button[type=submit]', form), async () => {
+      const d = formData(form);
+      await api('admin/roles', { method: 'POST', body: { key: d.key, name: d.name, team: d.team, description: d.description || '',
+        permissions: $$('input[name=perm]:checked', form).map((c) => c.value) } });
+      toast(`Role ${d.name} created`);
+      await viewRoles();
+    });
+  });
+  $$('input[data-perm]').forEach((cb) => cb.addEventListener('change', async () => {
+    const r = roles.find((x) => x.key === cb.dataset.role);
+    const permissions = cb.checked ? [...r.permissions, cb.dataset.perm] : r.permissions.filter((p) => p !== cb.dataset.perm);
+    try {
+      await api(`admin/roles/${r.key}`, { method: 'PUT', body: { key: r.key, name: r.name, description: r.description, team: r.team, permissions } });
+      r.permissions = permissions;
+      toast(`${r.name}: ${cb.checked ? 'granted' : 'removed'} ${cb.dataset.perm}`);
+    } catch (err) { cb.checked = !cb.checked; toast(err.message, 'error'); }
+  }));
+  $$('[data-del]').forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+    if (!confirm(`Delete role ${b.dataset.del}?`)) return;
+    await api(`admin/roles/${b.dataset.del}`, { method: 'DELETE' });
+    toast('Role deleted'); await viewRoles();
+  })));
+}
+
+const IDP_KINDS = {
+  entra: { label: 'Microsoft Entra ID', claim: 'groups' },
+  google: { label: 'Google Workspace', claim: 'hd' },
+  okta: { label: 'Okta', claim: 'groups' },
+  oidc: { label: 'Other OpenID Connect provider', claim: 'groups' },
+};
+
+async function viewIdps() {
+  const { providers } = await api('admin/idps');
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Sign-in providers</h1><p class="muted">Let people sign in with Microsoft Entra ID, Google, Okta or any OpenID Connect provider. ITSM passwords keep working alongside.</p></div>
+      <a class="btn primary" href="#/idp/new">Add provider</a></div>
+    ${providers.length ? `<div class="grid">${providers.map((p) => `
+      <div class="card"><div class="card-head"><div><h2>${esc(p.name)}</h2><div class="muted small">${esc(IDP_KINDS[p.kind]?.label || p.kind)} · id <span class="mono">${esc(p.id)}</span></div></div>
+        <div class="actions"><span><span class="dot-status ${p.enabled ? 'on' : 'off'}"></span>${p.enabled ? 'Enabled' : 'Disabled'}</span>
+          <a class="btn small" href="#/idp/${esc(p.id)}">Edit</a></div></div>
+        <div class="card-body"><dl class="fields">
+          <dt>Discovery URL</dt><dd class="mono small">${esc(p.discovery_url)}</dd>
+          <dt>Client ID</dt><dd class="mono small">${esc(p.client_id)}</dd>
+          <dt>Redirect URI</dt><dd class="mono small">${esc(p.redirect_uri)}</dd>
+          <dt>New users</dt><dd>${p.auto_provision ? `Created automatically as <strong>${esc(p.default_role)}</strong>${p.allowed_domains.length ? ` (only ${esc(p.allowed_domains.join(', '))})` : ''}` : 'Must already exist'}</dd>
+          <dt>Role mapping</dt><dd>${p.role_mappings.length ? `${p.role_mappings.length} rule${p.role_mappings.length > 1 ? 's' : ''} on claim <span class="mono">${esc(p.role_claim)}</span>` : 'None'}</dd>
+        </dl></div></div>`).join('')}</div>`
+    : '<div class="card empty">No sign-in providers yet. Add Microsoft Entra ID to let people use their work account.</div>'}`;
+}
+
+function discoveryFor(kind, v) {
+  if (kind === 'entra') return v ? `https://login.microsoftonline.com/${v}/v2.0/.well-known/openid-configuration` : '';
+  if (kind === 'google') return 'https://accounts.google.com/.well-known/openid-configuration';
+  if (kind === 'okta') return v ? `https://${v.replace(/^https?:\/\//, '').replace(/\/$/, '')}/.well-known/openid-configuration` : '';
+  return v;
+}
+
+async function viewIdpForm(id) {
+  const isNew = id === 'new';
+  const [roles, list] = await Promise.all([api('admin/roles'), isNew ? null : api('admin/idps')]);
+  const p = isNew ? { id: 'entra', name: 'Microsoft Entra ID', kind: 'entra', discovery_url: '', client_id: '', scopes: 'openid profile email',
+    enabled: true, auto_provision: true, default_role: 'user', allowed_domains: [], role_claim: 'groups', role_mappings: [] }
+    : list.providers.find((x) => x.id === id);
+  if (!p) throw new Error('Provider not found');
+  const tenant = p.kind === 'entra' ? (p.discovery_url.match(/microsoftonline\.com\/([^/]+)\//) || [])[1] || '' : '';
+  const oktaDomain = p.kind === 'okta' ? (p.discovery_url.match(/^https?:\/\/([^/]+)/) || [])[1] || '' : '';
+  const roleOpts = (sel) => roles.map((r) => `<option value="${esc(r.key)}"${r.key === sel ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+  main.innerHTML = `
+    <div class="page-head"><div><a href="#/idp" class="small">← Sign-in providers</a><h1 style="margin-top:6px">${isNew ? 'Add sign-in provider' : `Edit ${esc(p.name)}`}</h1></div></div>
+    <div class="split">
+    <form class="card card-body form" id="idp-form">
+      <div class="row"><label>Provider <select name="kind" ${isNew ? '' : 'disabled'}>${Object.entries(IDP_KINDS).map(([k, c]) => `<option value="${k}"${k === p.kind ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+        <label>Button label <input name="name" required value="${esc(p.name)}"></label></div>
+      <label>Id <span class="hint">lowercase; part of the redirect URI</span><input name="id" required pattern="[a-z][a-z0-9-]{1,30}" value="${esc(p.id)}" ${isNew ? '' : 'readonly'}></label>
+      <label data-kind="entra">Directory (tenant) ID <span class="hint">Entra admin centre → Overview</span><input name="tenant" value="${esc(tenant)}" placeholder="00000000-0000-0000-0000-000000000000"></label>
+      <label data-kind="okta">Okta domain <input name="okta_domain" value="${esc(oktaDomain)}" placeholder="yourorg.okta.com"></label>
+      <label data-kind="oidc">Discovery URL <span class="hint">…/.well-known/openid-configuration</span><input name="discovery" value="${esc(p.kind === 'oidc' ? p.discovery_url : '')}"></label>
+      <div class="muted small mono" id="disc"></div>
+      <div class="row"><label>Client (application) ID <input name="client_id" required value="${esc(p.client_id)}"></label>
+        <label>Client secret <span class="hint">${isNew ? '' : 'leave empty to keep the current one'}</span><input name="client_secret" type="password" autocomplete="new-password" ${isNew ? 'required' : ''}></label></div>
+      <label>Scopes <input name="scopes" value="${esc(p.scopes)}"></label>
+      <h3 style="margin-top:6px">Accounts and roles</h3>
+      <label class="inline"><input type="checkbox" name="auto_provision" ${p.auto_provision ? 'checked' : ''}> Create an ITSM account the first time someone signs in</label>
+      <div class="row"><label>Role for new accounts <select name="default_role">${roleOpts(p.default_role)}</select></label>
+        <label>Allowed email domains <span class="hint">comma separated; empty = any</span><input name="allowed_domains" value="${esc(p.allowed_domains.join(', '))}" placeholder="dge.gov.ae"></label></div>
+      <label>Role claim <span class="hint">Entra: "groups" (group object IDs) or "roles" (app roles)</span><input name="role_claim" value="${esc(p.role_claim)}"></label>
+      <div><div style="font-weight:600;font-size:13px;margin-bottom:6px">Role mapping <span class="hint" style="font-weight:400;color:var(--muted)">first match wins; applied at every sign-in</span></div>
+        <div id="maps" class="grid" style="gap:6px"></div>
+        <button class="btn small" type="button" id="add-map" style="margin-top:6px">Add mapping</button></div>
+      <label class="inline"><input type="checkbox" name="enabled" ${p.enabled ? 'checked' : ''}> Show this provider on the sign-in page</label>
+      <div class="actions"><button class="btn primary" type="submit">${isNew ? 'Add provider' : 'Save changes'}</button>
+        <button class="btn" type="button" id="test">Test discovery</button>
+        ${isNew ? '' : '<button class="btn danger" type="button" id="delete">Delete</button>'}</div>
+    </form>
+    <aside class="grid">
+      <div class="card"><div class="card-head"><h3>Redirect URI</h3></div><div class="card-body form">
+        <div class="secret-box small" id="redirect"></div>
+        <div class="muted small">Register this in the provider's app registration (Entra: Authentication → Web → Redirect URIs).</div></div></div>
+      <div class="card" data-kind="entra"><div class="card-head"><h3>Microsoft Entra ID setup</h3></div><div class="card-body small prose">1. Entra admin centre → App registrations → New registration.
+2. Redirect URI: platform "Web", value from above.
+3. Certificates &amp; secrets → New client secret; paste it here.
+4. Token configuration → Add groups claim (Security groups → Group ID) to map groups to roles.
+5. Copy the Application (client) ID and Directory (tenant) ID here.</div></div>
+    </aside></div>`;
+  const form = $('#idp-form');
+  const mapRow = (m = { value: '', role: 'security' }) => {
+    const row = document.createElement('div');
+    row.className = 'mapping-row';
+    row.innerHTML = `<input data-v placeholder="claim value, e.g. group object ID" value="${esc(m.value)}"><select data-r>${roleOpts(m.role)}</select><button class="btn small" type="button">Remove</button>`;
+    $('button', row).onclick = () => row.remove();
+    $('#maps').append(row);
+  };
+  p.role_mappings.forEach(mapRow);
+  $('#add-map').onclick = () => mapRow();
+  const kind = () => form.kind.value;
+  const discovery = () => discoveryFor(kind(), { entra: form.tenant.value.trim(), okta: form.okta_domain.value.trim(), oidc: form.discovery.value.trim(), google: '' }[kind()]);
+  const refresh = () => {
+    $$('[data-kind]').forEach((el) => { el.style.display = el.dataset.kind === kind() ? '' : 'none'; });
+    $('#disc').textContent = discovery() ? `Discovery: ${discovery()}` : '';
+    $('#redirect').textContent = `${location.origin}/auth/oidc/${form.id.value || '<id>'}/callback`;
+  };
+  form.kind.addEventListener('change', () => {
+    if (isNew) { form.name.value = IDP_KINDS[kind()].label; form.id.value = kind() === 'oidc' ? 'sso' : kind(); form.role_claim.value = IDP_KINDS[kind()].claim; }
+    refresh();
+  });
+  form.addEventListener('input', refresh);
+  refresh();
+  $('#test').onclick = (e) => guarded(e.target, async () => {
+    const r = await api('admin/idps/test', { method: 'POST', body: { discovery_url: discovery() } });
+    r.ok ? toast(`Reachable. Issuer: ${r.issuer}`) : toast(`Not reachable: ${r.error}`, 'error');
+  });
+  $('#delete')?.addEventListener('click', (e) => guarded(e.target, async () => {
+    if (!confirm(`Delete ${p.name}?`)) return;
+    await api(`admin/idps/${p.id}`, { method: 'DELETE' }); toast('Provider deleted'); go('idp');
+  }));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    guarded($('button[type=submit]', form), async () => {
+      const body = {
+        id: form.id.value.trim(), name: form.name.value.trim(), kind: kind(), discovery_url: discovery(),
+        client_id: form.client_id.value.trim(), client_secret: form.client_secret.value || null, scopes: form.scopes.value.trim(),
+        enabled: form.enabled.checked, auto_provision: form.auto_provision.checked, default_role: form.default_role.value,
+        allowed_domains: form.allowed_domains.value.split(',').map((d) => d.trim()).filter(Boolean),
+        role_claim: form.role_claim.value.trim() || 'groups',
+        role_mappings: $$('#maps .mapping-row').map((r) => ({ value: $('[data-v]', r).value.trim(), role: $('[data-r]', r).value })).filter((m) => m.value),
+      };
+      if (!body.discovery_url) throw new Error(kind() === 'entra' ? 'Enter the tenant ID' : 'Enter the discovery URL');
+      await api(isNew ? 'admin/idps' : `admin/idps/${p.id}`, { method: isNew ? 'POST' : 'PUT', body });
+      toast(`${body.name} saved`); go('idp');
+    });
+  });
+}
+
+async function viewTemplates() {
+  const list = await api('request/templates?include_inactive=true');
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Request templates</h1><p class="muted">The forms employees choose from when they raise a request.</p></div>
+      <div class="actions"><a class="btn primary" href="#/templates/assistant">✦ Create with AI assistant</a><a class="btn" href="#/templates/new">Blank form</a></div></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Form</th><th>Category</th><th>Fields</th><th>Source</th><th>Status</th><th>Updated</th></tr></thead><tbody>
+      ${list.map((t) => `<tr class="rowlink" data-href="templates/${esc(t.key)}">
+        <td><div style="font-weight:600">${esc(t.name)}</div><div class="muted small mono">${esc(t.key)}</div></td>
+        <td style="text-transform:capitalize">${esc(t.category)}</td><td>${t.fields.length}</td>
+        <td>${t.source === 'assistant' ? '<span class="tag">✦ AI assistant</span>' : esc(t.source)}</td>
+        <td><span class="dot-status ${t.active ? 'on' : 'off'}"></span>${t.active ? 'Active' : 'Hidden'}</td>
+        <td class="muted">${ago(t.updated_at)}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  bindRowLinks();
+}
+
+const DRAFT_KEY = 'itsm_template_draft';
+function readDraft() { try { const d = sessionStorage.getItem(DRAFT_KEY); sessionStorage.removeItem(DRAFT_KEY); return d ? JSON.parse(d) : null; } catch { return null; } }
+function saveDraft(t) { try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(t)); } catch { /* ignore */ } }
+
+function templatePreview(t) {
+  if (!t) return '<div class="card-body muted">The proposed form appears here.</div>';
+  return `<div class="card-body"><div class="muted small mono">${esc(t.key)} · ${esc(t.category)}</div>
+    <h2 style="margin:4px 0">${esc(t.name)}</h2><p class="muted" style="margin:0 0 14px">${esc(t.description || '')}</p>
+    <div class="form preview-form" aria-hidden="true">${t.fields.map(templateField).join('')}</div></div>`;
+}
+
+async function viewTemplateForm(key) {
+  const isNew = key === 'new';
+  const t = isNew ? (readDraft() || { key: '', name: '', description: '', category: 'other', active: true,
+    fields: [{ key: 'details', label: 'Details', type: 'textarea', required: true, options: [], help: '', placeholder: '' }] })
+    : await api(`request/templates/${key}`);
+  const fromAssistant = isNew && t.source === 'assistant';
+  t.fields = t.fields.map((f) => ({ options: [], help: '', placeholder: '', ...f }));
+  main.innerHTML = `
+    <div class="page-head"><div><a href="#/templates" class="small">← Request templates</a><h1 style="margin-top:6px">${isNew ? 'New request template' : esc(t.name)}</h1></div></div>
+    <div class="split" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)">
+      <form class="card card-body form" id="tpl-form">
+        <div class="row"><label>Name <input name="name" required minlength="3" maxlength="80" value="${esc(t.name)}"></label>
+          <label>Key <input name="key" required pattern="[a-z][a-z0-9-]{1,47}" value="${esc(t.key)}" ${isNew ? '' : 'readonly'}></label></div>
+        <div class="row"><label>Category <select name="category">${['network', 'security', 'access', 'hardware', 'software', 'other'].map((c) => `<option${c === t.category ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+          <label class="inline" style="align-self:end"><input type="checkbox" name="active" ${t.active !== false ? 'checked' : ''}> Visible to employees</label></div>
+        <label>Description <input name="description" maxlength="300" value="${esc(t.description || '')}"></label>
+        <h3>Fields</h3><div class="field-list" id="fields"></div>
+        <div class="actions"><button class="btn small" type="button" id="add-field">Add field</button></div>
+        <div class="actions" style="margin-top:6px"><button class="btn primary" type="submit">${isNew ? 'Create template' : 'Save changes'}</button></div>
+      </form>
+      <aside class="card" style="position:sticky;top:76px"><div class="card-head"><h3>Preview</h3></div><div id="preview"></div></aside>
+    </div>`;
+  const form = $('#tpl-form');
+  const types = ['text', 'textarea', 'select', 'number', 'date', 'checkbox', 'email'];
+  const collect = () => ({
+    key: form.key.value.trim(), name: form.name.value.trim(), description: form.description.value.trim(), category: form.category.value,
+    active: form.active.checked,
+    fields: $$('#fields .field-row').map((r) => ({
+      key: $('[data-k]', r).value.trim(), label: $('[data-l]', r).value.trim(), type: $('[data-t]', r).value,
+      required: $('[data-req]', r).checked, help: $('[data-h]', r).value.trim(), placeholder: '',
+      options: $('[data-t]', r).value === 'select' ? $('[data-o]', r).value.split(/[\n,]/).map((o) => o.trim()).filter(Boolean) : [],
+    })),
+  });
+  const renderPreview = () => { $('#preview').innerHTML = templatePreview(collect()); };
+  const addRow = (f) => {
+    const row = document.createElement('div');
+    row.className = 'field-row';
+    row.innerHTML = `<input data-l placeholder="Label" value="${esc(f.label)}"><input data-k placeholder="key" value="${esc(f.key)}" class="mono">
+      <select data-t>${types.map((x) => `<option${x === f.type ? ' selected' : ''}>${x}</option>`).join('')}</select>
+      <label class="inline small"><input type="checkbox" data-req ${f.required ? 'checked' : ''}> Required</label>
+      <div class="actions"><button class="btn small" type="button" data-up title="Move up">↑</button><button class="btn small" type="button" data-rm>Remove</button></div>
+      <textarea class="opts" data-o placeholder="Options, one per line" style="min-height:60px">${esc(f.options.join('\n'))}</textarea>
+      <input class="opts" data-h placeholder="Help text (optional)" value="${esc(f.help)}">`;
+    const sync = () => { $('[data-o]', row).style.display = $('[data-t]', row).value === 'select' ? '' : 'none'; };
+    $('[data-t]', row).addEventListener('change', sync); sync();
+    $('[data-l]', row).addEventListener('input', () => {
+      if (!$('[data-k]', row).dataset.touched) $('[data-k]', row).value = $('[data-l]', row).value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'f_$1').slice(0, 40);
+    });
+    $('[data-k]', row).addEventListener('input', () => { $('[data-k]', row).dataset.touched = '1'; });
+    $('[data-rm]', row).onclick = () => { row.remove(); renderPreview(); };
+    $('[data-up]', row).onclick = () => { row.previousElementSibling?.before(row); renderPreview(); };
+    $('#fields').append(row);
+  };
+  t.fields.forEach(addRow);
+  $('#add-field').onclick = () => { addRow({ key: '', label: '', type: 'text', required: false, options: [], help: '' }); renderPreview(); };
+  form.addEventListener('input', renderPreview);
+  form.addEventListener('change', renderPreview);
+  renderPreview();
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    guarded($('button[type=submit]', form), async () => {
+      const body = { ...collect(), source: fromAssistant ? 'assistant' : 'manual' };
+      await api(isNew ? 'request/templates' : `request/templates/${t.key}`, { method: isNew ? 'POST' : 'PUT', body });
+      toast(`${body.name} saved`); go('templates');
+    });
+  });
+}
+
+async function viewAssistant() {
+  const status = await api('assistant/status').catch(() => ({ configured: false }));
+  const state = { messages: [], draft: null, busy: false };
+  const examples = [
+    'A form to request a new laptop: model choice, reason, delivery location, and when it is needed',
+    'Access to a shared network drive, with read-only or read-write and a manager approval checkbox',
+    'Request to whitelist a website through the web proxy',
+  ];
+  main.innerHTML = `
+    <div class="page-head"><div><a href="#/templates" class="small">← Request templates</a><h1 style="margin-top:6px">✦ Template assistant</h1>
+      <p class="muted">Describe the request; the assistant drafts the form. Nothing is saved until you choose to.</p></div>
+      <div class="small muted">${status.configured ? `<span class="dot-status ${status.reachable ? 'on' : 'off'}"></span>${esc(status.model)}${status.reachable ? '' : ' (unreachable)'}` : '<span class="dot-status off"></span>No model configured'}</div></div>
+    <div class="assistant">
+      <div class="card chat"><div class="chat-log" id="log"><div class="msg assistant">Hi ${esc(ME.name.split(' ')[0])}. What should people be able to request? Describe it in a sentence or two, and I'll draft the form.</div></div>
+        <div class="chips" id="chips">${examples.map((x) => `<button class="chip" type="button">${esc(x)}</button>`).join('')}</div>
+        <form class="chat-input" id="chat"><textarea name="q" placeholder="e.g. Request access to the finance VLAN" required ${status.configured ? '' : 'disabled'}></textarea>
+          <button class="btn primary" type="submit" ${status.configured ? '' : 'disabled'}>Send</button></form></div>
+      <div class="card"><div class="card-head"><h3>Proposed form</h3><div class="actions" id="draft-actions" style="display:none">
+          <button class="btn small" id="edit">Edit before saving</button><button class="btn small primary" id="save">Save template</button></div></div>
+        <div id="preview">${templatePreview(null)}</div></div>
+    </div>`;
+  const log = $('#log'), form = $('#chat');
+  const push = (role, text) => { const el = document.createElement('div'); el.className = `msg ${role}`; el.textContent = text; log.append(el); log.scrollTop = log.scrollHeight; return el; };
+  const send = async (text) => {
+    if (state.busy || !text.trim()) return;
+    state.busy = true; $('#chips').style.display = 'none';
+    state.messages.push({ role: 'user', content: text.trim() }); push('user', text.trim());
+    form.q.value = ''; $('button', form).disabled = true;
+    const thinking = push('note', 'Drafting…');
+    try {
+      const res = await api('assistant/template-chat', { method: 'POST', body: { messages: state.messages, draft: state.draft } });
+      thinking.remove();
+      state.messages.push({ role: 'assistant', content: res.reply }); push('assistant', res.reply);
+      if (res.template) {
+        state.draft = res.template;
+        $('#preview').innerHTML = templatePreview(res.template);
+        $('#draft-actions').style.display = 'flex';
+      }
+      if (res.errors?.length) push('note', `Couldn't validate: ${res.errors.slice(0, 3).join('; ')}`);
+    } catch (e) { thinking.remove(); push('note', e.message); state.messages.pop(); }
+    finally { state.busy = false; $('button', form).disabled = false; form.q.focus(); }
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); send(form.q.value); });
+  form.q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(form.q.value); } });
+  $$('#chips .chip').forEach((c) => c.addEventListener('click', () => send(c.textContent)));
+  $('#save').onclick = (e) => guarded(e.target, async () => {
+    const saved = await api('request/templates', { method: 'POST', body: { ...state.draft, active: true, source: 'assistant' } });
+    toast(`${saved.name} is now available to employees`); go('templates');
+  });
+  $('#edit').onclick = () => { saveDraft({ ...state.draft, active: true, source: 'assistant' }); go('templates/new'); };
+}
+
+async function viewAudit() {
+  const rows = await api('admin/audit?limit=300');
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Audit log</h1><p class="muted">Every change to users, roles and sign-in providers.</p></div></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td class="muted" title="${esc(fmtDate(r.at))}">${ago(r.at)}</td><td>${esc(r.actor)}</td><td class="mono small">${esc(r.action)}</td>
+        <td>${esc(r.target || '')}</td><td class="mono small muted" style="max-width:420px;word-break:break-word">${esc(Object.keys(r.detail).length ? JSON.stringify(r.detail) : '')}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="empty">No admin changes yet.</td></tr>'}
+    </tbody></table></div></div>`;
+}
+
 // ── Boot ─────────────────────────────────────────────────────────────────────
 
 (async function boot() {
   const portal = PORTALS[ROLE];
   if (!portal) { location.href = '/'; return; }
   const me = await api_me();
+  ME = me; STAFF = can('ticket.view_all');
+  portal.nav = portal.nav.filter(([, , perm]) => !perm || can(perm));
+  if (!portal.nav.some(([r]) => r === portal.home) && portal.nav.length) portal.home = portal.nav[0][0];
   document.body.classList.add(`portal-${ROLE}`);
   document.title = `${portal.name} · ITSM`;
   $('#portal-name').textContent = portal.name;
   $('#nav').innerHTML = portal.nav.map(([r, l]) => `<a href="#/${r}" data-route="${r}">${l}</a>`).join('');
   $('#me-name').textContent = me.name;
-  $('#me-role').textContent = { user: 'Employee', security: 'Security team', network: 'Network team' }[me.role];
+  $('#me-role').textContent = me.role_name;
   $('#me-avatar').textContent = initials(me.name);
   $('#logout').addEventListener('click', async () => {
     await fetch('/auth/logout', { method: 'POST' });

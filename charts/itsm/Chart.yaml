@@ -1,10 +1,11 @@
 apiVersion: v2
 name: itsm
 description: >-
-  ITSM service desk: user, security and network portals; incident, request and change
-  services; a workflow engine (security approval -> network implementation); a knowledge
-  base; and PostgreSQL.
+  ITSM service desk: user, security, network and admin portals with RBAC and single
+  sign-on (Microsoft Entra ID / OIDC); incident, request and change services; request
+  templates with an AI assistant; a workflow engine (security approval -> network
+  implementation); a knowledge base; and PostgreSQL.
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
-keywords: [itsm, service-desk, incident, change-management, workflow]
+version: 0.2.0
+appVersion: "0.2.0"
+keywords: [itsm, service-desk, incident, change-management, workflow, rbac, oidc, entra-id]

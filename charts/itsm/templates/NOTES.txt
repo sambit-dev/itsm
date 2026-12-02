@@ -12,7 +12,8 @@ Open the portal:
   then http://localhost:3002
 {{- end }}
 
-Accounts (created on first start):
+Accounts (created on first start; the admin account opens the admin portal for users,
+roles, sign-in providers such as Microsoft Entra ID, and request templates):
 {{- range .Values.auth.seedUsers }}
   {{ printf "%-9s" .role }} {{ printf "%-8s" .username }} kubectl -n {{ $.Release.Namespace }} get secret {{ include "itsm.secretName" $ }} -o jsonpath='{.data.user-{{ .username }}-password}' | base64 -d
 {{- end }}

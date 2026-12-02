@@ -31,6 +31,9 @@ services:
   knowledge:
     replicaCount: 1
     resources: {}
+  assistant:
+    replicaCount: 1
+    resources: {}
 
 # Used when a service sets no resources of its own.
 resources:
@@ -45,6 +48,9 @@ portal:
     nodePort: null         # only for type NodePort
     annotations: {}
   sessionHours: 8
+  # External URL of the portal, e.g. https://itsm.example.com. Used to build the
+  # single sign-on redirect URI; when empty, the URL of the incoming request is used.
+  publicUrl: ""
   # Mark the session cookie Secure. Turn on when the portal is served over HTTPS.
   secureCookie: false
 
@@ -65,12 +71,28 @@ auth:
   # Generated (and kept across upgrades) when empty.
   internalToken: ""
   jwtSecret: ""
-  # Accounts created on first start. Empty password = generated; read it with the command
-  # in the install notes. Changing a password here later does not change an existing account.
+  # Accounts created on first start (roles: user, security, network, admin). Empty
+  # password = generated; read it with the command in the install notes. Changing a
+  # password here later does not change an existing account. Sign-in providers
+  # (Microsoft Entra ID, Google, Okta, OIDC) are configured in the admin portal.
   seedUsers:
+    - { username: admin, name: ITSM Administrator, role: admin, password: "" }
     - { username: alice, name: Alice Employee, role: user, password: "" }
     - { username: sara, name: Sara Security, role: security, password: "" }
     - { username: nadim, name: Nadim Network, role: network, password: "" }
+
+# AI assistant (admin portal): designs request templates by chat. Any OpenAI-compatible
+# chat-completions API with tool calling: vLLM, Azure OpenAI, OpenAI, Ollama, ...
+assistant:
+  llm:
+    baseUrl: ""            # e.g. http://vllm-qwen35-9b.llm.svc.cluster.local:8000/v1
+    model: ""              # e.g. qwen3.5-9b
+    apiKey: ""             # stored in the chart's Secret
+    existingSecret: ""     # or read the key from your own Secret
+    existingSecretKey: LLM_API_KEY
+    # JSON merged into every request, e.g. '{"chat_template_kwargs": {"enable_thinking": false}}'
+    extraBody: ""
+    timeoutSeconds: 180
 
 # Bundled PostgreSQL (single-replica StatefulSet). Disable to use an external database.
 postgresql:

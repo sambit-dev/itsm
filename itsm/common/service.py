@@ -2,9 +2,9 @@
 
 - PostgreSQL: one database, one schema per service, async connection pool.
 - Caller identity: services sit behind the portal (gateway). The portal authenticates
-  the user and forwards X-User / X-User-Name / X-Role plus a shared internal token;
-  services reject any request without that token. Service-to-service calls use the
-  "system" role.
+  the user and forwards X-User / X-User-Name / X-Role (the user's team) / X-Permissions
+  plus a shared internal token; services reject any request without that token.
+  Service-to-service calls use the "system" role, which holds every permission.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 from urllib.parse import quote, unquote
 
@@ -26,8 +26,7 @@ from psycopg_pool import AsyncConnectionPool
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("itsm")
 
-ROLES = ("user", "security", "network", "system")
-STAFF_ROLES = ("security", "network", "system")
+TEAMS = ("user", "security", "network", "admin", "system")
 
 
 # ── Caller identity ──────────────────────────────────────────────────────────
@@ -36,11 +35,20 @@ STAFF_ROLES = ("security", "network", "system")
 class Caller:
     username: str
     name: str
-    role: str
+    role: str                                  # the caller's team: user | security | network | admin | system
+    permissions: frozenset[str] = field(default_factory=frozenset)
+
+    @property
+    def team(self) -> str:
+        return self.role
+
+    def can(self, permission: str) -> bool:
+        return self.role == "system" or permission in self.permissions
 
     @property
     def is_staff(self) -> bool:
-        return self.role in STAFF_ROLES
+        """May see every ticket, not only their own."""
+        return self.can("ticket.view_all")
 
 
 async def get_caller(
@@ -48,17 +56,25 @@ async def get_caller(
     x_user: str = Header(default=""),
     x_user_name: str = Header(default=""),
     x_role: str = Header(default=""),
+    x_permissions: str = Header(default=""),
 ) -> Caller:
     if not x_internal_token or not hmac.compare_digest(x_internal_token, os.environ["INTERNAL_TOKEN"]):
         raise HTTPException(401, "Missing or invalid internal token")
-    if x_role not in ROLES or not x_user:
+    if x_role not in TEAMS or not x_user:
         raise HTTPException(401, "Missing caller identity")
-    return Caller(unquote(x_user), unquote(x_user_name) or unquote(x_user), x_role)
+    perms = frozenset(p for p in x_permissions.split(",") if p)
+    return Caller(unquote(x_user), unquote(x_user_name) or unquote(x_user), x_role, perms)
 
 
 def require_role(caller: Caller, *roles: str) -> None:
     if caller.role not in roles:
         raise HTTPException(403, f"This action needs one of the roles: {', '.join(roles)}")
+
+
+def require_perm(caller: Caller, *permissions: str) -> None:
+    """Allow the call if the caller holds any of the permissions."""
+    if not any(caller.can(p) for p in permissions):
+        raise HTTPException(403, f"You need the permission {' or '.join(permissions)}")
 
 
 def identity_headers(caller: Caller) -> dict[str, str]:
@@ -67,6 +83,7 @@ def identity_headers(caller: Caller) -> dict[str, str]:
         "X-User": quote(caller.username),
         "X-User-Name": quote(caller.name),
         "X-Role": caller.role,
+        "X-Permissions": ",".join(sorted(caller.permissions)),
     }
 
 
@@ -96,6 +113,17 @@ async def _wait_for_db(dsn: str, attempts: int = 90) -> None:
                 log.info("Waiting for PostgreSQL (%s)", str(e).strip().splitlines()[0])
             await asyncio.sleep(2)
     raise RuntimeError("PostgreSQL did not become reachable")
+
+
+def simple_app(title: str) -> FastAPI:
+    """FastAPI app for a service without a database (/healthz only reports the process)."""
+    app = FastAPI(title=title)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz():
+        return {"status": "ok", "service": title, "version": os.getenv("APP_VERSION", "dev")}
+
+    return app
 
 
 def service_app(

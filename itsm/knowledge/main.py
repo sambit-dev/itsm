@@ -1,6 +1,6 @@
 """Knowledge service: articles with PostgreSQL full-text search.
 
-Everyone can read published articles; the security and network teams write them.
+Everyone can read published articles; holders of knowledge.write write them.
 /suggest powers "these articles may help" while a user is raising a ticket.
 """
 from typing import Literal
@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from itsm.common.service import Caller, get_caller, require_role, service_app
+from itsm.common.service import Caller, get_caller, require_perm, service_app
 
 CATEGORIES = ("network", "access", "security", "hardware", "software", "how-to")
 
@@ -96,7 +96,7 @@ async def search_articles(
     limit: int = Query(50, ge=1, le=200),
 ):
     where, params, order = [], [], "updated_at DESC"
-    if not caller.is_staff:
+    if not caller.can("knowledge.write"):
         where.append("status = 'published'")
     if category:
         where.append("category = %s")
@@ -136,26 +136,26 @@ async def get_article(article_id: int, caller: Caller = Depends(get_caller)):
             """UPDATE knowledge.articles SET views = views + 1 WHERE id = %s
                RETURNING id, number, title, body, category, tags, status, author, author_name, author_team,
                          views, created_at, updated_at""", (article_id,))).fetchone()
-    if not row or (row["status"] != "published" and not caller.is_staff):
+    if not row or (row["status"] != "published" and not caller.can("knowledge.write")):
         raise HTTPException(404, "Article not found")
     return row
 
 
 @app.post("/articles", status_code=201)
 async def create_article(body: ArticleIn, caller: Caller = Depends(get_caller)):
-    require_role(caller, "security", "network")
+    require_perm(caller, "knowledge.write")
     async with pool.connection() as conn:
         return await (await conn.execute(
             """INSERT INTO knowledge.articles (number, title, body, category, tags, status, author, author_name, author_team)
                VALUES ('KB' || lpad(nextval('knowledge.number_seq')::text, 7, '0'), %s, %s, %s, %s, %s, %s, %s, %s)
                RETURNING id, number, title, status""",
             (body.title, body.body, body.category, [t.strip().lower() for t in body.tags if t.strip()],
-             body.status, caller.username, caller.name, caller.role))).fetchone()
+             body.status, caller.username, caller.name, caller.team))).fetchone()
 
 
 @app.put("/articles/{article_id}")
 async def update_article(article_id: int, body: ArticleIn, caller: Caller = Depends(get_caller)):
-    require_role(caller, "security", "network")
+    require_perm(caller, "knowledge.write")
     async with pool.connection() as conn:
         row = await (await conn.execute(
             """UPDATE knowledge.articles SET title = %s, body = %s, category = %s, tags = %s, status = %s,

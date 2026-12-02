@@ -12,3 +12,12 @@ postgresql:
     tag: "16"
   persistence:
     storageClass: standard
+
+# The AI assistant uses the local Qwen3.5-9B served by the model-testing setup
+# (vLLM on the Mac GPU, exposed in the cluster as vllm-qwen35-9b.llm). scripts/up.sh
+# passes the API key from ../model-testing/local/.api-key.
+assistant:
+  llm:
+    baseUrl: http://vllm-qwen35-9b.llm.svc.cluster.local:8000/v1
+    model: qwen3.5-9b
+    extraBody: '{"chat_template_kwargs": {"enable_thinking": false}}'

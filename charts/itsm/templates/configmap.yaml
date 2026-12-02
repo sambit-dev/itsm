@@ -5,9 +5,14 @@ metadata:
   labels:
     {{- include "itsm.labels" (dict "ctx" $ "component" "config") | nindent 4 }}
 data:
-  {{- range $component := list "incident" "request" "change" "workflow" "knowledge" }}
+  {{- range $component := list "incident" "request" "change" "workflow" "knowledge" "assistant" }}
   {{ upper $component }}_URL: {{ include "itsm.url" (dict "ctx" $ "component" $component) | quote }}
   {{- end }}
   LOG_LEVEL: {{ .Values.logLevel | quote }}
   SESSION_HOURS: {{ .Values.portal.sessionHours | quote }}
   COOKIE_SECURE: {{ .Values.portal.secureCookie | quote }}
+  PUBLIC_URL: {{ .Values.portal.publicUrl | quote }}
+  LLM_BASE_URL: {{ .Values.assistant.llm.baseUrl | quote }}
+  LLM_MODEL: {{ .Values.assistant.llm.model | quote }}
+  LLM_EXTRA_BODY: {{ .Values.assistant.llm.extraBody | quote }}
+  LLM_TIMEOUT: {{ .Values.assistant.llm.timeoutSeconds | quote }}

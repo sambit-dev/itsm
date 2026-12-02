@@ -25,7 +25,7 @@ spec:
         - |
           import json, sys, urllib.request
           urls = {
-          {{- range $component := list "incident" "request" "change" "workflow" "knowledge" }}
+          {{- range $component := list "incident" "request" "change" "workflow" "knowledge" "assistant" }}
               {{ $component | quote }}: {{ include "itsm.url" (dict "ctx" $ "component" $component) | quote }},
           {{- end }}
               "portal": "http://{{ include "itsm.fullname" . }}-portal:{{ .Values.portal.service.port }}",
