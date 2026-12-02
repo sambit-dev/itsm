@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · ITSM</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="card login-card">
+      <div class="card-body">
+        <div class="brand"><div class="brand-mark">IT</div><div>IT Service Management<small>Sign in to your portal</small></div></div>
+        <form class="form" id="login">
+          <label>Username <input name="username" autocomplete="username" required autofocus></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+          <div class="error-msg" id="err" role="alert"></div>
+          <button class="btn primary" type="submit" id="go" style="justify-content:center">Sign in</button>
+        </form>
+        <div class="portals">
+          <div><span class="sw" style="background:#2456d3"></span>Employees raise and track incidents, requests and changes</div>
+          <div><span class="sw" style="background:#b4410f"></span>Security reviews and approves every ticket</div>
+          <div><span class="sw" style="background:#0d7468"></span>Network implements approved work</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const form = document.getElementById('login');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('go'), err = document.getElementById('err');
+      btn.disabled = true; err.textContent = '';
+      try {
+        const res = await fetch('/auth/login', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(Object.fromEntries(new FormData(form))),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Sign-in failed');
+        location.href = data.portal;
+      } catch (ex) {
+        err.textContent = ex.message;
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

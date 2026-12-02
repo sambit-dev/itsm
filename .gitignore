@@ -1,0 +1,6 @@
+.secrets/
+certs/*.crt
+__pycache__/
+*.pyc
+.DS_Store
+.venv/

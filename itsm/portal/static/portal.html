@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ITSM Portal</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><div class="brand-mark">IT</div><div><span id="portal-name">ITSM</span><small>IT Service Management</small></div></div>
+      <nav class="tabs" id="nav"></nav>
+      <div class="userbox">
+        <div class="small" style="text-align:right"><div id="me-name"></div><div class="muted" id="me-role"></div></div>
+        <div class="avatar" id="me-avatar"></div>
+        <button class="btn small" id="logout">Sign out</button>
+      </div>
+    </div>
+  </header>
+  <main id="main"><div class="empty"><span class="spin"></span></div></main>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,320 @@
+# One Deployment + ClusterIP Service per microservice, all from the same image.
+# Only the portal is exposed (port-forward locally, ingress on AKS); it is the API gateway.
+---
+# Web portals (user / security / network), login and API gateway
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portal
+  labels: { app: portal, app.kubernetes.io/part-of: itsm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: portal }
+  template:
+    metadata:
+      labels: { app: portal, app.kubernetes.io/part-of: itsm }
+    spec:
+      containers:
+        - name: portal
+          image: itsm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVICE
+              value: portal
+          envFrom:
+            - configMapRef: { name: itsm-config }
+            - secretRef: { name: itsm-secrets }
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal
+  labels: { app: portal }
+spec:
+  selector: { app: portal }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Incident tickets
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: incident
+  labels: { app: incident, app.kubernetes.io/part-of: itsm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: incident }
+  template:
+    metadata:
+      labels: { app: incident, app.kubernetes.io/part-of: itsm }
+    spec:
+      containers:
+        - name: incident
+          image: itsm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVICE
+              value: incident
+          envFrom:
+            - configMapRef: { name: itsm-config }
+            - secretRef: { name: itsm-secrets }
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: incident
+  labels: { app: incident }
+spec:
+  selector: { app: incident }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# Service request tickets
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: request
+  labels: { app: request, app.kubernetes.io/part-of: itsm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: request }
+  template:
+    metadata:
+      labels: { app: request, app.kubernetes.io/part-of: itsm }
+    spec:
+      containers:
+        - name: request
+          image: itsm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVICE
+              value: request
+          envFrom:
+            - configMapRef: { name: itsm-config }
+            - secretRef: { name: itsm-secrets }
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: request
+  labels: { app: request }
+spec:
+  selector: { app: request }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# Change tickets
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: change
+  labels: { app: change, app.kubernetes.io/part-of: itsm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: change }
+  template:
+    metadata:
+      labels: { app: change, app.kubernetes.io/part-of: itsm }
+    spec:
+      containers:
+        - name: change
+          image: itsm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVICE
+              value: change
+          envFrom:
+            - configMapRef: { name: itsm-config }
+            - secretRef: { name: itsm-secrets }
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: change
+  labels: { app: change }
+spec:
+  selector: { app: change }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# Workflow engine: security approval -> network implementation
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow
+  labels: { app: workflow, app.kubernetes.io/part-of: itsm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: workflow }
+  template:
+    metadata:
+      labels: { app: workflow, app.kubernetes.io/part-of: itsm }
+    spec:
+      containers:
+        - name: workflow
+          image: itsm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVICE
+              value: workflow
+          envFrom:
+            - configMapRef: { name: itsm-config }
+            - secretRef: { name: itsm-secrets }
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: workflow
+  labels: { app: workflow }
+spec:
+  selector: { app: workflow }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# Knowledge base with full-text search
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: knowledge
+  labels: { app: knowledge, app.kubernetes.io/part-of: itsm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: knowledge }
+  template:
+    metadata:
+      labels: { app: knowledge, app.kubernetes.io/part-of: itsm }
+    spec:
+      containers:
+        - name: knowledge
+          image: itsm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVICE
+              value: knowledge
+          envFrom:
+            - configMapRef: { name: itsm-config }
+            - secretRef: { name: itsm-secrets }
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: knowledge
+  labels: { app: knowledge }
+spec:
+  selector: { app: knowledge }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

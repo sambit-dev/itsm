@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: itsm-config
+data:
+  INCIDENT_URL: http://incident:8000
+  REQUEST_URL: http://request:8000
+  CHANGE_URL: http://change:8000
+  WORKFLOW_URL: http://workflow:8000
+  KNOWLEDGE_URL: http://knowledge:8000
+  LOG_LEVEL: INFO
