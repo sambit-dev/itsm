@@ -26,7 +26,8 @@ from itsm.common.service import Caller, identity_headers, log, service_app
 PORTAL_ROLES = ("user", "security", "network")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "itsm_session"
-SESSION_HOURS = 8
+SESSION_HOURS = int(os.getenv("SESSION_HOURS", "8"))
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"  # set true when served over HTTPS
 
 SERVICES = {
     "incident": os.environ.get("INCIDENT_URL", "http://incident:8000"),
@@ -117,7 +118,8 @@ async def login(body: LoginIn, response: Response):
         await conn.execute("UPDATE portal.users SET last_login = now() WHERE username = %s", (user["username"],))
     token = jwt.encode({"sub": user["username"], "name": user["name"], "role": user["role"],
                         "exp": int(time.time()) + SESSION_HOURS * 3600}, _secret(), algorithm="HS256")
-    response.set_cookie(COOKIE, token, max_age=SESSION_HOURS * 3600, httponly=True, samesite="lax")
+    response.set_cookie(COOKIE, token, max_age=SESSION_HOURS * 3600, httponly=True, samesite="lax",
+                        secure=COOKIE_SECURE)
     return {"username": user["username"], "name": user["name"], "role": user["role"],
             "portal": f"/portal/{user['role']}"}
 

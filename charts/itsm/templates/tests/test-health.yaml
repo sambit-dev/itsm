@@ -1,0 +1,41 @@
+# `helm test <release>`: every service answers /healthz (which also checks its database connection).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "itsm.fullname" . }}-test-health
+  labels:
+    {{- include "itsm.labels" (dict "ctx" $ "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: health
+      image: {{ include "itsm.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      command:
+        - python
+        - -c
+        - |
+          import json, sys, urllib.request
+          urls = {
+          {{- range $component := list "incident" "request" "change" "workflow" "knowledge" }}
+              {{ $component | quote }}: {{ include "itsm.url" (dict "ctx" $ "component" $component) | quote }},
+          {{- end }}
+              "portal": "http://{{ include "itsm.fullname" . }}-portal:{{ .Values.portal.service.port }}",
+          }
+          failed = 0
+          for name, url in urls.items():
+              try:
+                  body = json.load(urllib.request.urlopen(url + "/healthz", timeout=5))
+                  print(f"ok   {name:9} {body['status']} v{body.get('version')}")
+              except Exception as e:
+                  failed += 1
+                  print(f"FAIL {name:9} {e}")
+          sys.exit(1 if failed else 0)

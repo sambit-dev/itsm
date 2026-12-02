@@ -31,20 +31,50 @@ Ticket lifecycle: `pending_approval` → `pending_implementation` → `in_progre
 
 Each account only gets its own team's portal. Demo accounts: `alice` (user), `sara` (security), `nadim` (network); passwords are generated into `.secrets/users.json`.
 
-## Run locally (kind)
-Needs the `llm-local` kind cluster from the model-testing repo (`local/setup-cluster.sh`).
-```bash
-./scripts/up.sh                 # build, load into kind, deploy, open http://localhost:3002
-python3 scripts/e2e.py          # end-to-end test through the gateway (creates "[e2e]" tickets)
-```
-`up.sh` generates secrets once into `.secrets/` (mode 600, gitignored), bakes the corporate root CA into the image if the Mac has it, and builds `itsm-postgres:16` locally because `kind load` rejects multi-platform images pulled from Docker Hub.
+## Deploy
 
+The same image runs everywhere; it is configured only through environment variables, runs as UID 10001 and works with a read-only root filesystem.
+
+| Where | How |
+|---|---|
+| Any Kubernetes | Helm chart `charts/itsm` (or the packaged `dist/itsm-<version>.tgz`) |
+| Local kind cluster | `make kind` (`scripts/up.sh`): build, load into kind, `helm upgrade --install`, open http://localhost:3002 |
+| Any Docker / Podman host | `make compose` (`scripts/gen-env.sh` + `docker compose up -d --build`) |
+
+### Helm
 ```bash
-kubectl --context kind-llm-local -n itsm get pods
-kubectl --context kind-llm-local -n itsm logs deploy/workflow -f
-kubectl --context kind-llm-local -n itsm exec -it postgres-0 -- psql -U itsm itsm
-kubectl --context kind-llm-local delete namespace itsm      # remove everything, including the data
+helm upgrade --install itsm charts/itsm -n itsm --create-namespace \
+  --set image.repository=myregistry.azurecr.io/itsm
+helm test itsm -n itsm          # every service answers /healthz
+```
+Key values (see `charts/itsm/values.yaml`):
+- `image.repository` / `image.tag`, `imagePullSecrets`
+- `services.<name>.replicaCount` / `resources` for portal, incident, request, change, workflow, knowledge
+- `portal.service.type` (ClusterIP / NodePort / LoadBalancer), `ingress.*`, `portal.secureCookie` for HTTPS
+- `postgresql.*` for the bundled database (StatefulSet + PVC), or `postgresql.enabled=false` with `externalDatabase.url` / `externalDatabase.existingSecret` (e.g. Azure Database for PostgreSQL)
+- `auth.seedUsers`, `auth.existingSecret`. Passwords and keys left empty are generated once and kept across upgrades; the install notes show how to read them. The Secret is kept on uninstall because the database was initialised with it.
+
+`deploy/kind-values.yaml` holds the local overrides; `deploy/aks-values.example.yaml` is a starting point for AKS (ACR image, ingress with TLS, managed-csi storage).
+
+### Build and package
+```bash
+make image                                   # itsm:<appVersion>
+make push REGISTRY=myregistry.azurecr.io     # linux/amd64 + linux/arm64, pushed
+make package                                 # dist/: chart .tgz, image tarball, SHA256SUMS
+```
+For an offline cluster: `docker load -i itsm-image-<version>.tar.gz`, push it to the internal registry, then install `itsm-<version>.tgz`. Builds on this Mac include the corporate root CA (for pip behind the TLS proxy) when `certs/*.crt` is present; build in CI without it for images you hand to others.
+
+### Test
+```bash
+python3 scripts/e2e.py http://localhost:3002                                   # kind (accounts from .secrets/users.json)
+ITSM_USERS_FILE=.secrets/compose-users.json python3 scripts/e2e.py http://localhost:3002   # compose
 ```
 
-## On AKS
-Push the image to ACR and set `newName` in `k8s/kustomization.yaml`; use `managed-csi` as the Postgres storage class (or Azure Database for PostgreSQL and point `DATABASE_URL` at it); create the `itsm-db` and `itsm-secrets` Secrets; `kubectl apply -k k8s`; expose only `svc/portal` through an ingress with TLS.
+### Operate
+```bash
+kubectl -n itsm get pods
+kubectl -n itsm logs deploy/itsm-workflow -f
+kubectl -n itsm exec -it itsm-postgresql-0 -- psql -U itsm itsm
+kubectl -n itsm exec itsm-postgresql-0 -- pg_dump -U itsm -Fc itsm > backup.dump      # backup
+helm uninstall itsm -n itsm      # keeps the database volume and the Secret
+```

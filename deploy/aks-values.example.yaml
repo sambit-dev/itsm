@@ -1,0 +1,30 @@
+# Example overrides for AKS. Copy, adjust, and install with:
+#   helm upgrade --install itsm dist/itsm-0.1.0.tgz -n itsm --create-namespace -f my-values.yaml
+image:
+  repository: myregistry.azurecr.io/itsm      # make push REGISTRY=myregistry.azurecr.io
+
+services:
+  portal:   { replicaCount: 2 }
+  workflow: { replicaCount: 2 }
+
+portal:
+  secureCookie: true                          # served over HTTPS via the ingress
+
+ingress:
+  enabled: true
+  className: webapprouting.kubernetes.azure.com   # AKS app-routing add-on
+  host: itsm.example.com
+  tls:
+    - secretName: itsm-tls
+      hosts: [itsm.example.com]
+
+postgresql:
+  persistence:
+    storageClass: managed-csi
+    size: 20Gi
+
+# Or use Azure Database for PostgreSQL instead of the bundled pod:
+# postgresql:
+#   enabled: false
+# externalDatabase:
+#   existingSecret: itsm-database             # key DATABASE_URL

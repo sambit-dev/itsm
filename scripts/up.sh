@@ -1,78 +1,65 @@
 #!/usr/bin/env bash
-# Builds the ITSM image, loads it into the local kind cluster, deploys PostgreSQL and the
-# six services, and opens the portal at http://localhost:3002.
+# Builds the ITSM image, loads it into the local kind cluster, installs/upgrades the Helm
+# chart, and opens the portal at http://localhost:3002.
 # Keep this running; Ctrl-C stops the port-forward (the app stays deployed).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TAG=0.1.0
 CLUSTER="${CLUSTER:-llm-local}"
 CTX="kind-$CLUSTER"
-PG_IMAGE=itsm-postgres:16   # local single-platform copy of postgres:16-alpine (kind load
-                            # rejects multi-platform images pulled from Docker Hub)
-K="kubectl --context $CTX -n itsm"
+NS="${NAMESPACE:-itsm}"
+RELEASE="${RELEASE:-itsm}"
+VERSION="$(awk '/^appVersion:/ {gsub(/"/, "", $2); print $2}' charts/itsm/Chart.yaml)"
+PG_IMAGE=itsm-postgres:16
 
-for t in docker kind kubectl openssl python3; do
+for t in docker kind kubectl helm python3; do
   command -v "$t" >/dev/null || { echo "Missing $t"; exit 1; }
 done
 kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || {
   echo "kind cluster '$CLUSTER' not found (create it with model-testing/local/setup-cluster.sh)"; exit 1; }
 
-# Secrets: generated once into .secrets/ (mode 600, never committed).
-mkdir -p .secrets && chmod 700 .secrets
-gen() { [[ -s .secrets/$1 ]] || (umask 077; openssl rand -hex "${2:-24}" > ".secrets/$1"); }
-gen db-password
-gen internal-token 32
-gen jwt-secret 32
-if [[ ! -s .secrets/users.json ]]; then
-  (umask 077; python3 - > .secrets/users.json <<'PY'
-import json, secrets
-users = [("alice", "Alice Employee", "user"), ("sara", "Sara Security", "security"), ("nadim", "Nadim Network", "network")]
-print(json.dumps([{"username": u, "name": n, "role": r, "password": secrets.token_urlsafe(12)} for u, n, r in users], indent=2))
-PY
-  )
-fi
-
-# Trust the corporate TLS-inspection root (Netskope) inside the image, if this Mac has it.
+# Trust the corporate TLS-inspection root (Netskope) during the image build, if present.
 mkdir -p certs
 if security find-certificate -c "CertServiceCA" -p /Library/Keychains/System.keychain \
      > certs/corporate-root.crt 2>/dev/null && [[ -s certs/corporate-root.crt ]]; then
-  echo ">> Including corporate root CA in the image"
+  echo ">> Including corporate root CA in the image build"
 else
   rm -f certs/corporate-root.crt
 fi
 
-echo ">> Building itsm:$TAG"
-docker build -t "itsm:$TAG" .
+echo ">> Building itsm:$VERSION"
+docker build --build-arg VERSION="$VERSION" -t "itsm:$VERSION" .
 docker image inspect "$PG_IMAGE" >/dev/null 2>&1 \
   || printf 'FROM postgres:16-alpine\nLABEL org.opencontainers.image.description="postgres:16-alpine for ITSM on kind"\n' \
      | docker build -t "$PG_IMAGE" -   # the LABEL makes it a new single-platform image
 
 echo ">> Loading images into kind"
-kind load docker-image "itsm:$TAG" "$PG_IMAGE" --name "$CLUSTER"
+kind load docker-image "itsm:$VERSION" "$PG_IMAGE" --name "$CLUSTER"
 
-kubectl --context "$CTX" apply -f k8s/namespace.yaml
-DB_PASSWORD="$(cat .secrets/db-password)"
-$K create secret generic itsm-db --from-literal=POSTGRES_PASSWORD="$DB_PASSWORD" \
-  --dry-run=client -o yaml | $K apply -f -
-$K create secret generic itsm-secrets \
-  --from-literal=DATABASE_URL="postgresql://itsm:$DB_PASSWORD@postgres:5432/itsm" \
-  --from-literal=INTERNAL_TOKEN="$(cat .secrets/internal-token)" \
-  --from-literal=JWT_SECRET="$(cat .secrets/jwt-secret)" \
-  --from-file=SEED_USERS=.secrets/users.json \
-  --dry-run=client -o yaml | $K apply -f -
+# Keep the existing account passwords if we have them (the chart would otherwise generate).
+EXTRA=()
+if [[ -s .secrets/users.json ]]; then
+  USERS_VALUES="$(mktemp)"; chmod 600 "$USERS_VALUES"
+  python3 -c 'import json; print(json.dumps({"auth": {"seedUsers": json.load(open(".secrets/users.json"))}}))' > "$USERS_VALUES"
+  EXTRA=(-f "$USERS_VALUES")
+fi
 
-echo ">> Applying manifests"
-kubectl --context "$CTX" apply -k k8s
-$K rollout restart deploy >/dev/null   # pick up a rebuilt image with the same tag
-$K rollout status statefulset/postgres --timeout=5m
-for d in workflow incident request change knowledge portal; do
-  $K rollout status "deploy/$d" --timeout=5m
-done
+echo ">> helm upgrade --install $RELEASE (namespace $NS)"
+helm upgrade --install "$RELEASE" charts/itsm --kube-context "$CTX" -n "$NS" --create-namespace \
+  -f deploy/kind-values.yaml "${EXTRA[@]}" --set image.tag="$VERSION" --wait --timeout 10m
+[[ -n "${USERS_VALUES:-}" ]] && rm -f "$USERS_VALUES"
+# Same tag, new build: restart so the pods run the image just loaded.
+kubectl --context "$CTX" -n "$NS" rollout restart deploy -l app.kubernetes.io/instance="$RELEASE" >/dev/null
+kubectl --context "$CTX" -n "$NS" rollout status deploy -l app.kubernetes.io/instance="$RELEASE" --timeout=5m >/dev/null
 
-echo ">> Sign-in accounts (from .secrets/users.json):"
+# Save the accounts locally (used by scripts/e2e.py).
+mkdir -p .secrets && chmod 700 .secrets
+(umask 077; kubectl --context "$CTX" -n "$NS" get secret "$RELEASE-secrets" -o jsonpath='{.data.SEED_USERS}' \
+  | base64 -d | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), indent=2))' > .secrets/users.json)
+echo ">> Accounts:"
 python3 -c 'import json
 for u in json.load(open(".secrets/users.json")): print("   %-9s %-7s %s" % (u["role"], u["username"], u["password"]))'
+
 echo ">> Open http://localhost:3002"
 (sleep 2; open http://localhost:3002) &
-exec $K port-forward svc/portal 3002:80
+exec kubectl --context "$CTX" -n "$NS" port-forward "svc/$RELEASE-portal" 3002:80

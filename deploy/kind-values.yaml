@@ -1,0 +1,14 @@
+# Overrides for the local kind cluster (scripts/up.sh). Images are loaded into kind
+# directly instead of pulled from a registry.
+image:
+  repository: itsm
+  pullPolicy: IfNotPresent
+
+postgresql:
+  image:
+    # Local single-platform copy of postgres:16-alpine: `kind load` rejects the
+    # multi-platform image pulled from Docker Hub.
+    repository: itsm-postgres
+    tag: "16"
+  persistence:
+    storageClass: standard

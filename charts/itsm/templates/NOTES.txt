@@ -1,0 +1,25 @@
+ITSM {{ .Chart.AppVersion }} is deployed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Open the portal:
+{{- if .Values.ingress.enabled }}
+  http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else if eq .Values.portal.service.type "NodePort" }}
+  http://<node-ip>:$(kubectl -n {{ .Release.Namespace }} get svc {{ include "itsm.fullname" . }}-portal -o jsonpath='{.spec.ports[0].nodePort}')
+{{- else if eq .Values.portal.service.type "LoadBalancer" }}
+  http://$(kubectl -n {{ .Release.Namespace }} get svc {{ include "itsm.fullname" . }}-portal -o jsonpath='{.status.loadBalancer.ingress[0].ip}'){{ if ne (int .Values.portal.service.port) 80 }}:{{ .Values.portal.service.port }}{{ end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "itsm.fullname" . }}-portal 3002:{{ .Values.portal.service.port }}
+  then http://localhost:3002
+{{- end }}
+
+Accounts (created on first start):
+{{- range .Values.auth.seedUsers }}
+  {{ printf "%-9s" .role }} {{ printf "%-8s" .username }} kubectl -n {{ $.Release.Namespace }} get secret {{ include "itsm.secretName" $ }} -o jsonpath='{.data.user-{{ .username }}-password}' | base64 -d
+{{- end }}
+
+Check every service:  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.postgresql.enabled }}
+
+The bundled PostgreSQL keeps its data in a PersistentVolumeClaim, and the Secret
+{{ include "itsm.secretName" . }} is kept on uninstall because the database was initialised with it.
+{{- end }}

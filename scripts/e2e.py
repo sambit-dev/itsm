@@ -3,9 +3,11 @@
 
     python3 scripts/e2e.py [http://localhost:3002]
 
-Uses the accounts in .secrets/users.json. Creates real tickets (prefixed "[e2e]").
+Uses the accounts in .secrets/users.json (or ITSM_USERS_FILE). Creates real tickets
+(prefixed "[e2e]").
 """
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -13,7 +15,8 @@ from http.cookiejar import CookieJar
 from pathlib import Path
 
 BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://localhost:3002"
-USERS = {u["role"]: u for u in json.loads((Path(__file__).parent.parent / ".secrets/users.json").read_text())}
+USERS_FILE = os.environ.get("ITSM_USERS_FILE", Path(__file__).parent.parent / ".secrets/users.json")
+USERS = {u["role"]: u for u in json.loads(Path(USERS_FILE).read_text())}
 failures = 0
 
 

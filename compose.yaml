@@ -1,0 +1,75 @@
+# Run ITSM on any Docker / Podman host without Kubernetes.
+#   ./scripts/gen-env.sh            # once: writes .env with generated secrets and accounts
+#   docker compose up -d --build    # portal on http://localhost:${ITSM_PORT:-3002}
+# Uses the same image and environment variables as the Helm chart.
+name: itsm
+
+x-itsm: &itsm
+  image: ${ITSM_IMAGE:-itsm:0.1.0}
+  build:
+    context: .
+    args:
+      VERSION: ${ITSM_VERSION:-0.1.0}
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-env: &env
+  DATABASE_URL: postgresql://itsm:${POSTGRES_PASSWORD:?run scripts/gen-env.sh}@postgres:5432/itsm
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN:?run scripts/gen-env.sh}
+  INCIDENT_URL: http://incident:8000
+  REQUEST_URL: http://request:8000
+  CHANGE_URL: http://change:8000
+  WORKFLOW_URL: http://workflow:8000
+  KNOWLEDGE_URL: http://knowledge:8000
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: itsm
+      POSTGRES_USER: itsm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-env.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U itsm -d itsm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  portal:
+    <<: *itsm
+    environment:
+      <<: *env
+      SERVICE: portal
+      JWT_SECRET: ${JWT_SECRET:?run scripts/gen-env.sh}
+      SEED_USERS: ${SEED_USERS:?run scripts/gen-env.sh}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "${ITSM_PORT:-3002}:8000"
+
+  incident:
+    <<: *itsm
+    environment: { <<: *env, SERVICE: incident }
+  request:
+    <<: *itsm
+    environment: { <<: *env, SERVICE: request }
+  change:
+    <<: *itsm
+    environment: { <<: *env, SERVICE: change }
+  workflow:
+    <<: *itsm
+    environment: { <<: *env, SERVICE: workflow }
+  knowledge:
+    <<: *itsm
+    environment: { <<: *env, SERVICE: knowledge }
+
+volumes:
+  pgdata:

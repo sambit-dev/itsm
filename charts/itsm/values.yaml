@@ -1,0 +1,124 @@
+# Default values for the ITSM chart.
+
+image:
+  # The single ITSM image; every service runs from it (SERVICE selects which).
+  repository: itsm
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Per-service settings. Every service is stateless and can run more than one replica.
+services:
+  portal:
+    replicaCount: 1
+    resources: {}
+  incident:
+    replicaCount: 1
+    resources: {}
+  request:
+    replicaCount: 1
+    resources: {}
+  change:
+    replicaCount: 1
+    resources: {}
+  workflow:
+    replicaCount: 1
+    resources: {}
+  knowledge:
+    replicaCount: 1
+    resources: {}
+
+# Used when a service sets no resources of its own.
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { memory: 384Mi }
+
+# The portal is the only service users reach (web UI + API gateway).
+portal:
+  service:
+    type: ClusterIP        # ClusterIP | NodePort | LoadBalancer
+    port: 80
+    nodePort: null         # only for type NodePort
+    annotations: {}
+  sessionHours: 8
+  # Mark the session cookie Secure. Turn on when the portal is served over HTTPS.
+  secureCookie: false
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: itsm.example.com
+  tls: []
+  #  - secretName: itsm-tls
+  #    hosts: [itsm.example.com]
+
+auth:
+  # Use your own Secret instead of the generated one. It must contain INTERNAL_TOKEN,
+  # JWT_SECRET, SEED_USERS (JSON list) and, with the bundled database, POSTGRES_PASSWORD
+  # and DATABASE_URL.
+  existingSecret: ""
+  # Generated (and kept across upgrades) when empty.
+  internalToken: ""
+  jwtSecret: ""
+  # Accounts created on first start. Empty password = generated; read it with the command
+  # in the install notes. Changing a password here later does not change an existing account.
+  seedUsers:
+    - { username: alice, name: Alice Employee, role: user, password: "" }
+    - { username: sara, name: Sara Security, role: security, password: "" }
+    - { username: nadim, name: Nadim Network, role: network, password: "" }
+
+# Bundled PostgreSQL (single-replica StatefulSet). Disable to use an external database.
+postgresql:
+  enabled: true
+  image:
+    repository: postgres
+    tag: 16-alpine
+    pullPolicy: IfNotPresent
+  database: itsm
+  username: itsm
+  # Generated (and kept across upgrades) when empty. Use letters and digits only.
+  password: ""
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClass: ""       # empty = cluster default
+  podSecurityContext:
+    fsGroup: 70            # postgres user in the alpine image (999 for the Debian image)
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+# Used when postgresql.enabled is false.
+externalDatabase:
+  # postgresql://user:password@host:5432/database  (stored in the chart's Secret)
+  url: ""
+  # Or reference a Secret you manage that holds the URL.
+  existingSecret: ""
+  existingSecretKey: DATABASE_URL
+
+logLevel: INFO
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

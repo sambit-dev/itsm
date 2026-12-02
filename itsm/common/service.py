@@ -134,6 +134,6 @@ def service_app(
     async def healthz():
         async with pool.connection() as conn:
             await conn.execute("SELECT 1")
-        return {"status": "ok", "service": title}
+        return {"status": "ok", "service": title, "version": os.getenv("APP_VERSION", "dev")}
 
     return app, pool

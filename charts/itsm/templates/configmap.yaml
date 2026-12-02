@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "itsm.fullname" . }}-config
+  labels:
+    {{- include "itsm.labels" (dict "ctx" $ "component" "config") | nindent 4 }}
+data:
+  {{- range $component := list "incident" "request" "change" "workflow" "knowledge" }}
+  {{ upper $component }}_URL: {{ include "itsm.url" (dict "ctx" $ "component" $component) | quote }}
+  {{- end }}
+  LOG_LEVEL: {{ .Values.logLevel | quote }}
+  SESSION_HOURS: {{ .Values.portal.sessionHours | quote }}
+  COOKIE_SECURE: {{ .Values.portal.secureCookie | quote }}

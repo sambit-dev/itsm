@@ -1,0 +1,10 @@
+apiVersion: v2
+name: itsm
+description: >-
+  ITSM service desk: user, security and network portals; incident, request and change
+  services; a workflow engine (security approval -> network implementation); a knowledge
+  base; and PostgreSQL.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [itsm, service-desk, incident, change-management, workflow]

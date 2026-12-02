@@ -1,0 +1,117 @@
+{{- /* One Deployment + Service per microservice, all from the same image. */}}
+{{- range $component := list "portal" "incident" "request" "change" "workflow" "knowledge" }}
+{{- $svc := index $.Values.services $component }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "itsm.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "itsm.labels" (dict "ctx" $ "component" $component) | nindent 4 }}
+spec:
+  replicas: {{ $svc.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "itsm.selectorLabels" (dict "ctx" $ "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "itsm.labels" (dict "ctx" $ "component" $component) | nindent 8 }}
+        {{- with $.Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+        {{- with $.Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ $component }}
+          image: {{ include "itsm.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          env:
+            - name: SERVICE
+              value: {{ $component }}
+            - name: PORT
+              value: "8000"
+            {{- if and (not $.Values.postgresql.enabled) $.Values.externalDatabase.existingSecret }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.externalDatabase.existingSecret }}
+                  key: {{ $.Values.externalDatabase.existingSecretKey }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "itsm.fullname" $ }}-config
+            - secretRef:
+                name: {{ include "itsm.secretName" $ }}
+          ports:
+            - name: http
+              containerPort: 8000
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60        # waits up to 5 minutes for the database
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml (default $.Values.resources $svc.resources) | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with $.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "itsm.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "itsm.labels" (dict "ctx" $ "component" $component) | nindent 4 }}
+  {{- if and (eq $component "portal") $.Values.portal.service.annotations }}
+  annotations:
+    {{- toYaml $.Values.portal.service.annotations | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if eq $component "portal" }}
+  type: {{ $.Values.portal.service.type }}
+  {{- end }}
+  selector:
+    {{- include "itsm.selectorLabels" (dict "ctx" $ "component" $component) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ if eq $component "portal" }}{{ $.Values.portal.service.port }}{{ else }}8000{{ end }}
+      targetPort: http
+      {{- if and (eq $component "portal") (eq $.Values.portal.service.type "NodePort") $.Values.portal.service.nodePort }}
+      nodePort: {{ $.Values.portal.service.nodePort }}
+      {{- end }}
+{{- end }}
