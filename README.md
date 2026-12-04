@@ -43,7 +43,7 @@ Admin portal → *Sign-in providers* → *Add provider*. OpenID Connect authoriz
 Microsoft Entra ID: App registrations → New registration → Web redirect URI `https://<portal>/auth/oidc/<id>/callback` (shown in the form) → create a client secret → Token configuration → add the *groups* claim (or use app roles and the *roles* claim) → enter the tenant ID, client ID and secret, and map group object IDs to roles. Set `portal.publicUrl` (Helm) / `PUBLIC_URL` when the portal sits behind a proxy or ingress. Local ITSM passwords keep working as a fallback.
 
 ## AI assistant
-Admin portal → *Request templates* → *Create with AI assistant*. Describe the request (“laptop request with model, reason and delivery date”); the assistant proposes a complete form, shown as a live preview; ask for changes in the chat; *Save template* or *Edit before saving*. It works with any OpenAI-compatible chat API with tool calling (`assistant.llm.*` in the chart, `LLM_*` in Compose). Locally it uses Qwen3.5-9B from the model-testing setup, so prompts never leave the machine.
+Admin portal → *Request templates* → *Create with AI assistant*. Describe the request (“laptop request with model, reason and delivery date”); the assistant proposes a complete form, shown as a live preview; ask for changes in the chat; *Save template* or *Edit before saving*. It works with any OpenAI-compatible chat API with tool calling (`assistant.llm.*` in the chart, `LLM_*` in Compose). Locally it uses Qwen3.5-9B from the model-testing setup through its LiteLLM gateway (virtual key `itsm-assistant`), so prompts never leave the machine and every call is traced in Langfuse (tag `app:itsm`).
 
 ## Deploy
 
