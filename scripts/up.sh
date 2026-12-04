@@ -37,9 +37,10 @@ echo ">> Loading images into kind"
 kind load docker-image "itsm:$VERSION" "$PG_IMAGE" --name "$CLUSTER"
 
 # Private values: existing account passwords (new default accounts get generated ones)
-# and the local model's API key for the AI assistant.
+# and ITSM's LiteLLM virtual key for the AI assistant (model-testing/local/deploy-llmops.sh).
 LOCAL_VALUES="$(mktemp)"; chmod 600 "$LOCAL_VALUES"
-LLM_KEY_FILE="${LLM_KEY_FILE:-../model-testing/local/.api-key}"
+LLM_KEY_FILE="${LLM_KEY_FILE:-../model-testing/local/.secrets/litellm-key-itsm}"
+[[ -s $LLM_KEY_FILE ]] || echo "!! $LLM_KEY_FILE missing: the AI assistant will have no key (run model-testing/local/deploy-llmops.sh)"
 python3 - "$LOCAL_VALUES" "$LLM_KEY_FILE" <<'PY'
 import json, os, re, sys
 out, key_file = sys.argv[1], sys.argv[2]
