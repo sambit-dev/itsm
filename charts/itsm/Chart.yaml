@@ -3,9 +3,10 @@ name: itsm
 description: >-
   ITSM service desk: user, security, network and admin portals with RBAC and single
   sign-on (Microsoft Entra ID / OIDC); incident, request and change services; request
-  templates with an AI assistant; a workflow engine (security approval -> network
+  templates with an AI assistant; AI-assisted support requests answered from product
+  documentation (embeddings in Qdrant); a workflow engine (security approval -> network
   implementation); a knowledge base; and PostgreSQL.
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.1
+appVersion: "0.3.1"
 keywords: [itsm, service-desk, incident, change-management, workflow, rbac, oidc, entra-id]

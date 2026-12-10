@@ -21,7 +21,7 @@ PERMISSIONS = {
     "admin.users": "Create users, change roles, disable accounts, reset passwords",
     "admin.roles": "Create and edit roles and their permissions",
     "admin.identity": "Configure sign-in providers (Microsoft Entra ID, Google, Okta, OIDC)",
-    "admin.templates": "Create and edit service request templates, use the AI assistant",
+    "admin.templates": "Manage request templates and support products (documentation, indexing), use the AI assistant",
     "admin.audit": "Read the admin audit log",
 }
 

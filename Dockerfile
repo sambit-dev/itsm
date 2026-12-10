@@ -1,7 +1,7 @@
 # One image for every ITSM service; SERVICE selects which one runs.
 # Runs as an unprivileged user, writes nothing to its filesystem (read-only root works),
 # and is configured entirely through environment variables:
-#   SERVICE        portal | incident | request | change | workflow | knowledge
+#   SERVICE        portal | incident | request | change | workflow | knowledge | assistant | support
 #   PORT           listen port (default 8000)
 #   DATABASE_URL   postgresql://user:password@host:5432/db
 #   INTERNAL_TOKEN shared secret between services
@@ -12,7 +12,7 @@ FROM python:3.12-slim
 
 ARG VERSION=0.1.0
 LABEL org.opencontainers.image.title="itsm" \
-      org.opencontainers.image.description="ITSM service desk: portal, incident, request, change, workflow and knowledge services" \
+      org.opencontainers.image.description="ITSM service desk: portal, incident, request, change, support, workflow, knowledge and assistant services" \
       org.opencontainers.image.version="${VERSION}"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

@@ -30,6 +30,7 @@ SERVICES = {
     "workflow": os.environ.get("WORKFLOW_URL", "http://workflow:8000"),
     "knowledge": os.environ.get("KNOWLEDGE_URL", "http://knowledge:8000"),
     "assistant": os.environ.get("ASSISTANT_URL", "http://assistant:8000"),
+    "support": os.environ.get("SUPPORT_URL", "http://support:8000"),
 }
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

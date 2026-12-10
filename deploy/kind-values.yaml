@@ -21,3 +21,12 @@ assistant:
     baseUrl: http://litellm.llm.svc.cluster.local:4000/v1
     model: qwen3.5-9b
     extraBody: '{"chat_template_kwargs": {"enable_thinking": false}}'
+
+# Support assistant: Qwen3-Embedding-0.6B through the same LiteLLM gateway
+# (model-testing/local/deploy-embedding.sh), vectors in the bundled Qdrant.
+support:
+  embeddingModel: qwen3-embedding-0.6b
+
+qdrant:
+  persistence:
+    storageClass: standard

@@ -104,6 +104,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
 .icon.incident { background: var(--danger-soft); color: var(--danger); }
 .icon.request { background: var(--info-soft); color: var(--info); }
 .icon.change { background: var(--violet-soft); color: var(--violet); }
+.icon.support { background: var(--ok-soft); color: var(--ok); }
 
 .stat { padding: 16px 18px; }
 .stat .value { font-size: 26px; font-weight: 700; margin-top: 2px; }
@@ -256,3 +257,16 @@ label.inline { display: flex; align-items: center; gap: 8px; font-weight: 500; }
 .field-row .opts { grid-column: 1 / -1; }
 @media (max-width: 800px) { .field-row { grid-template-columns: 1fr 1fr; } }
 .preview-form { pointer-events: none; opacity: .92; }
+
+/* ── Support assistant ───────────────────────────────── */
+.sources { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12.5px; white-space: normal; }
+.msg.user .sources { border-top-color: rgb(255 255 255 / 30%); }
+.msg.user .sources a { color: inherit; text-decoration: underline; }
+.steps-list { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+
+.intent { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.intent-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.intent-cols > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.intent-cols .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.callout.warn { background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent); }
+@media (max-width: 900px) { .intent-cols { grid-template-columns: 1fr; } }

@@ -5,7 +5,7 @@ metadata:
   labels:
     {{- include "itsm.labels" (dict "ctx" $ "component" "config") | nindent 4 }}
 data:
-  {{- range $component := list "incident" "request" "change" "workflow" "knowledge" "assistant" }}
+  {{- range $component := list "incident" "request" "change" "workflow" "knowledge" "assistant" "support" }}
   {{ upper $component }}_URL: {{ include "itsm.url" (dict "ctx" $ "component" $component) | quote }}
   {{- end }}
   LOG_LEVEL: {{ .Values.logLevel | quote }}
@@ -16,3 +16,7 @@ data:
   LLM_MODEL: {{ .Values.assistant.llm.model | quote }}
   LLM_EXTRA_BODY: {{ .Values.assistant.llm.extraBody | quote }}
   LLM_TIMEOUT: {{ .Values.assistant.llm.timeoutSeconds | quote }}
+  EMBEDDING_MODEL: {{ .Values.support.embeddingModel | quote }}
+  QDRANT_URL: {{ ternary (printf "http://%s-qdrant:6333" (include "itsm.fullname" .)) .Values.qdrant.externalUrl .Values.qdrant.enabled | quote }}
+  QDRANT_COLLECTION: {{ .Values.qdrant.collection | quote }}
+  QDRANT_TEMPLATE_COLLECTION: {{ .Values.qdrant.templateCollection | default "itsm_template_intents" | quote }}

@@ -5,11 +5,11 @@
 name: itsm
 
 x-itsm: &itsm
-  image: ${ITSM_IMAGE:-itsm:0.2.0}
+  image: ${ITSM_IMAGE:-itsm:0.3.1}
   build:
     context: .
     args:
-      VERSION: ${ITSM_VERSION:-0.2.0}
+      VERSION: ${ITSM_VERSION:-0.3.1}
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -27,6 +27,7 @@ x-env: &env
   WORKFLOW_URL: http://workflow:8000
   KNOWLEDGE_URL: http://knowledge:8000
   ASSISTANT_URL: http://assistant:8000
+  SUPPORT_URL: http://support:8000
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 services:
@@ -73,6 +74,7 @@ services:
     <<: *itsm
     environment: { <<: *env, SERVICE: knowledge }
   # AI assistant for request templates: any OpenAI-compatible API (set LLM_* in .env).
+  # Embeds the admin's request and searches templates + past tickets in Qdrant first.
   assistant:
     <<: *itsm
     environment:
@@ -82,6 +84,40 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+      # Intent search over templates and past tickets (optional: off without EMBEDDING_MODEL).
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?run scripts/gen-env.sh}
+    depends_on:
+      postgres: { condition: service_healthy }
+      qdrant: { condition: service_started }
+  # Support requests + the support assistant: answers from product documentation first.
+  support:
+    <<: *itsm
+    environment:
+      <<: *env
+      SERVICE: support
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?run scripts/gen-env.sh}
+    depends_on:
+      postgres: { condition: service_healthy }
+      qdrant: { condition: service_started }
+
+  # Vector store: support documentation, and templates + tickets for the template assistant.
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?run scripts/gen-env.sh}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrantdata:/qdrant/storage
 
 volumes:
   pgdata:
+  qdrantdata:

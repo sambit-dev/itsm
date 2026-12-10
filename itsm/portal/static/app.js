@@ -11,7 +11,7 @@ const main = $('#main');
 
 const PORTALS = {
   user:     { name: 'Self-service portal', home: 'new',
-              nav: [['new', 'Raise a ticket'], ['mine', 'My tickets'], ['kb', 'Knowledge']] },
+              nav: [['new', 'Raise a ticket'], ['support', 'Get support'], ['mine', 'My tickets'], ['kb', 'Knowledge']] },
   security: { name: 'Security portal', home: 'queue',
               nav: [['queue', 'Approval queue'], ['all', 'All tickets'], ['kb', 'Knowledge']] },
   network:  { name: 'Network portal', home: 'queue',
@@ -19,13 +19,17 @@ const PORTALS = {
   admin:    { name: 'Admin portal', home: 'users',
               nav: [['users', 'Users', 'admin.users'], ['roles', 'Roles', 'admin.roles'],
                     ['idp', 'Sign-in providers', 'admin.identity'], ['templates', 'Request templates', 'admin.templates'],
+                    ['support', 'Support products', 'admin.templates'],
                     ['all', 'All tickets', 'ticket.view_all'], ['audit', 'Audit log', 'admin.audit']] },
 };
 const TYPES = {
   incident: { label: 'Incident', icon: '!', blurb: 'Something is broken or not working as it should.' },
   request:  { label: 'Request',  icon: '+', blurb: 'You need access, a firewall rule, a port or something new.' },
   change:   { label: 'Change',   icon: '⇄', blurb: 'A planned change to network or systems.' },
+  support:  { label: 'Support',  icon: '?', blurb: 'Help with an application such as ChatGPT. The AI assistant answers from its documentation first.' },
 };
+const SUPPORT_CATEGORIES = [['how-to', 'How do I…'], ['access-licence', 'Access or licence'], ['bug', 'Something is not working'],
+  ['feature-request', 'Feature request'], ['account', 'Account'], ['other', 'Other']];
 const STATUS = {
   new: 'New', pending_approval: 'Awaiting security approval', pending_implementation: 'Awaiting implementation',
   in_progress: 'In progress', resolved: 'Resolved', rejected: 'Rejected', cancelled: 'Cancelled',
@@ -50,6 +54,7 @@ const FIELD_LABELS = {
   item: 'Item', justification: 'Business justification', needed_by: 'Needed by',
   change_type: 'Change type', risk: 'Risk', affected_ci: 'Affected system', implementation_plan: 'Implementation plan',
   rollback_plan: 'Rollback plan', planned_start: 'Planned start', planned_end: 'Planned end', form: 'Form',
+  product_name: 'Product',
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -113,9 +118,11 @@ const routes = [
   [/^new\/request$/, () => viewCatalogue()],
   [/^new\/request\/([a-z0-9-]+)$/, (m) => viewNewForm('request', m[1])],
   [/^new\/(incident|change)$/, (m) => viewNewForm(m[1])],
+  [/^(new\/)?support$/, () => (ROLE === 'admin' ? viewSupportAdmin() : viewSupportProducts())],
+  [/^(?:new\/)?support\/([a-z][a-z0-9-]+)$/, (m) => (ROLE === 'admin' ? viewSupportProductForm(m[1]) : viewSupportChat(m[1]))],
   [/^(mine|all)$/, (m) => viewList(m[1])],
   [/^queue$/, () => viewQueue()],
-  [/^ticket\/(incident|request|change)\/(\d+)$/, (m) => viewTicket(m[1], +m[2])],
+  [/^ticket\/(incident|request|change|support)\/(\d+)$/, (m) => viewTicket(m[1], +m[2])],
   [/^kb$/, () => viewKb()],
   [/^kb\/new$/, () => viewKbForm()],
   [/^kb\/(\d+)$/, (m) => viewArticle(+m[1])],
@@ -156,11 +163,11 @@ async function viewNew() {
     <div class="page-head"><div><h1>How can we help?</h1>
       <p class="muted">Every ticket is reviewed by Security and then implemented by the Network team.</p></div>
       ${open.length ? `<a class="btn" href="#/mine">${open.length} open ticket${open.length > 1 ? 's' : ''} →</a>` : ''}</div>
-    <div class="grid cols-3">
+    <div class="grid cols-4">
       ${Object.entries(TYPES).map(([t, c]) => `
         <button class="card type-card" data-type="${t}">
           <div class="icon ${t}">${c.icon}</div>
-          <h2>Report ${t === 'incident' ? 'an' : 'a'} ${c.label.toLowerCase()}</h2>
+          <h2>${t === 'support' ? 'Get support' : `Report ${t === 'incident' ? 'an' : 'a'} ${c.label.toLowerCase()}`}</h2>
           <div class="muted">${c.blurb}</div>
         </button>`).join('')}
     </div>
@@ -478,8 +485,10 @@ async function viewTicket(type, id) {
   ]);
   const raw = { ...(ticket.details || {}) };
   const answers = Array.isArray(raw.answers) ? raw.answers : [];
-  delete raw.answers; delete raw.template;
+  const triage = raw.ai_triage;
+  delete raw.answers; delete raw.template; delete raw.ai_triage; delete raw.product;
   if (raw.template_name) { raw.form = raw.template_name; delete raw.template_name; }
+  if (type === 'support' && raw.category) raw.category = SUPPORT_CATEGORIES.find(([v]) => v === raw.category)?.[1] ?? raw.category;
   const details = [...Object.entries(raw), ...answers.map((a) => [a.label, a.value])];
   main.innerHTML = `
     <div class="page-head" style="display:block"><a href="#/${STAFF ? (location.hash.includes('queue') ? 'queue' : 'all') : 'mine'}" class="small"
@@ -497,6 +506,7 @@ async function viewTicket(type, id) {
         <div id="actions">${actionPanel(wf, ticket, me)}</div>
         <div class="card"><div class="card-head"><h2>Description</h2></div>
           <div class="card-body prose">${ticket.description ? esc(ticket.description) : '<span class="muted">No description.</span>'}</div></div>
+        ${triage ? triageCard(triage) : ''}
         <div class="card"><div class="card-head"><h2>Activity</h2></div><div class="card-body">
           ${activity(wf, comments)}
           <form id="comment" class="form" style="margin-top:12px">
@@ -981,7 +991,8 @@ async function viewTemplateForm(key) {
 
 async function viewAssistant() {
   const status = await api('assistant/status').catch(() => ({ configured: false }));
-  const state = { messages: [], draft: null, busy: false };
+  const state = { messages: [], draft: null, existing: false, busy: false };
+  const intentOn = status.intent?.enabled;
   const examples = [
     'A form to request a new laptop: model choice, reason, delivery location, and when it is needed',
     'Access to a shared network drive, with read-only or read-write and a manager approval checkbox',
@@ -990,7 +1001,10 @@ async function viewAssistant() {
   main.innerHTML = `
     <div class="page-head"><div><a href="#/templates" class="small">← Request templates</a><h1 style="margin-top:6px">✦ Template assistant</h1>
       <p class="muted">Describe the request; the assistant drafts the form. Nothing is saved until you choose to.</p></div>
-      <div class="small muted">${status.configured ? `<span class="dot-status ${status.reachable ? 'on' : 'off'}"></span>${esc(status.model)}${status.reachable ? '' : ' (unreachable)'}` : '<span class="dot-status off"></span>No model configured'}</div></div>
+      <div class="small muted" style="text-align:right">${status.configured ? `<span class="dot-status ${status.reachable ? 'on' : 'off'}"></span>${esc(status.model)}${status.reachable ? '' : ' (unreachable)'}` : '<span class="dot-status off"></span>No model configured'}
+        <div style="margin-top:4px">${intentOn
+          ? `<span class="dot-status ${status.intent.error ? 'off' : 'on'}"></span>Intent search: ${esc(status.intent.model)} over ${status.intent.templates} forms, ${status.intent.tickets} tickets${status.intent.error ? ' (sync failed)' : ''}`
+          : '<span class="dot-status off"></span>Intent search off (no embedding model)'}</div></div></div>
     <div class="assistant">
       <div class="card chat"><div class="chat-log" id="log"><div class="msg assistant">Hi ${esc(ME.name.split(' ')[0])}. What should people be able to request? Describe it in a sentence or two, and I'll draft the form.</div></div>
         <div class="chips" id="chips">${examples.map((x) => `<button class="chip" type="button">${esc(x)}</button>`).join('')}</div>
@@ -998,6 +1012,7 @@ async function viewAssistant() {
           <button class="btn primary" type="submit" ${status.configured ? '' : 'disabled'}>Send</button></form></div>
       <div class="card"><div class="card-head"><h3>Proposed form</h3><div class="actions" id="draft-actions" style="display:none">
           <button class="btn small" id="edit">Edit before saving</button><button class="btn small primary" id="save">Save template</button></div></div>
+        <div id="intent"></div>
         <div id="preview">${templatePreview(null)}</div></div>
     </div>`;
   const log = $('#log'), form = $('#chat');
@@ -1013,10 +1028,12 @@ async function viewAssistant() {
       thinking.remove();
       state.messages.push({ role: 'assistant', content: res.reply }); push('assistant', res.reply);
       if (res.template) {
-        state.draft = res.template;
+        state.draft = res.template; state.existing = res.existing;
         $('#preview').innerHTML = templatePreview(res.template);
         $('#draft-actions').style.display = 'flex';
+        $('#save').textContent = res.existing ? 'Update existing template' : 'Save template';
       }
+      if (res.intent) $('#intent').innerHTML = intentPanel(res.intent, state.draft, res.existing);
       if (res.errors?.length) push('note', `Couldn't validate: ${res.errors.slice(0, 3).join('; ')}`);
     } catch (e) { thinking.remove(); push('note', e.message); state.messages.pop(); }
     finally { state.busy = false; $('button', form).disabled = false; form.q.focus(); }
@@ -1025,10 +1042,36 @@ async function viewAssistant() {
   form.q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(form.q.value); } });
   $$('#chips .chip').forEach((c) => c.addEventListener('click', () => send(c.textContent)));
   $('#save').onclick = (e) => guarded(e.target, async () => {
-    const saved = await api('request/templates', { method: 'POST', body: { ...state.draft, active: true, source: 'assistant' } });
-    toast(`${saved.name} is now available to employees`); go('templates');
+    const body = { ...state.draft, active: true, source: 'assistant' };
+    const saved = state.existing
+      ? await api(`request/templates/${state.draft.key}`, { method: 'PUT', body })
+      : await api('request/templates', { method: 'POST', body });
+    toast(state.existing ? `${saved.name} updated` : `${saved.name} is now available to employees`); go('templates');
   });
-  $('#edit').onclick = () => { saveDraft({ ...state.draft, active: true, source: 'assistant' }); go('templates/new'); };
+  $('#edit').onclick = () => {
+    if (state.existing) { toast('Opening the existing template; apply the changes there'); go(`templates/${state.draft.key}`); return; }
+    saveDraft({ ...state.draft, active: true, source: 'assistant' }); go('templates/new');
+  };
+}
+
+// What the embedding search understood: closest existing forms and similar past tickets.
+function intentPanel(intent, draft, existing) {
+  if (intent.available === false) return '';
+  const pct = (s) => `${Math.round(s * 100)}%`;
+  const used = (x) => (x.used ? ' <span class="tag">used</span>' : '');
+  const dup = intent.duplicate_of && intent.templates.find((t) => t.key === intent.duplicate_of);
+  return `<div class="intent">
+    ${intent.summary ? `<div class="small"><strong>Intent:</strong> ${esc(intent.summary)}</div>` : ''}
+    ${dup && !existing ? `<div class="callout warn">“${esc(dup.name)}” already covers this (${pct(dup.score)} match). <a href="#/templates/${esc(dup.key)}">Open it</a>, or ask me to extend it.</div>` : ''}
+    ${existing && draft ? `<div class="callout">This draft changes the existing “${esc(draft.name)}” form; saving updates it.</div>` : ''}
+    <div class="intent-cols">
+      <div><div class="small muted">Closest existing forms</div>${intent.templates.length
+        ? intent.templates.map((t) => `<div class="small"><a href="#/templates/${esc(t.key)}">${esc(t.name)}</a> <span class="muted">${pct(t.score)}${t.active ? '' : ', inactive'}</span>${used(t)}</div>`).join('')
+        : '<div class="small muted">None: new to the catalogue</div>'}</div>
+      <div><div class="small muted">Similar past tickets</div>${intent.tickets.length
+        ? intent.tickets.map((t) => `<div class="small"><a href="#/ticket/${esc(t.type)}/${t.id}">${esc(t.number)}</a> ${esc(t.title)} <span class="muted">${pct(t.score)}</span>${used(t)}</div>`).join('')
+        : '<div class="small muted">None found</div>'}</div>
+    </div></div>`;
 }
 
 async function viewAudit() {
@@ -1040,6 +1083,263 @@ async function viewAudit() {
         <td>${esc(r.target || '')}</td><td class="mono small muted" style="max-width:420px;word-break:break-word">${esc(Object.keys(r.detail).length ? JSON.stringify(r.detail) : '')}</td></tr>`).join('')
       || '<tr><td colspan="5" class="empty">No admin changes yet.</td></tr>'}
     </tbody></table></div></div>`;
+}
+
+// ── Support (user): product picker, assistant chat, support request ─────────
+
+const INDEX_LABEL = { never: 'Not indexed yet', running: 'Indexing…', ready: 'Ready', failed: 'Indexing failed' };
+
+async function viewSupportProducts() {
+  const products = await api('support/products');
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Get support</h1>
+      <p class="muted">Pick the application. The assistant checks its documentation first, and if that doesn't solve it,
+        it prepares a support request for the team.</p></div></div>
+    <div class="grid cols-3">${products.map((p) => `
+      <a class="card type-card" href="#/support/${esc(p.key)}" style="text-decoration:none">
+        <div class="icon support">?</div><h2>${esc(p.name)}</h2><div class="muted small">${esc(p.description || '')}</div>
+        ${p.index_status === 'ready' ? '' : `<div class="small muted" style="margin-top:8px">${esc(INDEX_LABEL[p.index_status] || '')}</div>`}
+      </a>`).join('') || '<div class="card empty">No applications are set up for support yet.</div>'}
+    </div>`;
+}
+
+function sourceLinks(sources) {
+  if (!sources?.length) return '';
+  return `<div class="sources">${sources.map((s) => s.url
+    ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">[${s.n}] ${esc(s.title)}${s.heading ? ` · ${esc(s.heading)}` : ''}</a>`
+    : `<span>[${s.n}] ${esc(s.title)}</span>`).join('')}</div>`;
+}
+
+async function viewSupportChat(key) {
+  const product = await api(`support/products/${key}`);
+  const state = { sessionId: null, draft: null, busy: false, closed: false };
+  const examples = {
+    chatgpt: ['How do I create an agent?', 'How can I share a GPT with my team?', 'I can\'t see the Codex option in my workspace'],
+  }[key] || [];
+  main.innerHTML = `
+    <div class="page-head"><div><a href="#/support" class="small">← All applications</a>
+      <h1 style="margin-top:6px">${esc(product.name)} support</h1>
+      <p class="muted">Describe what you're trying to do or what went wrong. Answers come from the ${esc(product.name)} documentation.</p></div></div>
+    <div class="assistant">
+      <div class="card chat"><div class="chat-log" id="log">
+          <div class="msg assistant">Hi ${esc(ME.name.split(' ')[0])}. What do you need help with in ${esc(product.name)}?</div></div>
+        <div class="chips" id="chips">${examples.map((x) => `<button class="chip" type="button">${esc(x)}</button>`).join('')}</div>
+        <form class="chat-input" id="chat"><textarea name="q" placeholder="e.g. How do I create an agent?" required maxlength="4000"></textarea>
+          <button class="btn primary" type="submit">Send</button></form></div>
+      <div class="card" id="side"></div>
+    </div>`;
+  const log = $('#log'), form = $('#chat'), side = $('#side');
+  const scroll = () => { log.scrollTop = log.scrollHeight; };
+  const push = (role, text, extra = '') => {
+    const el = document.createElement('div'); el.className = `msg ${role}`;
+    el.textContent = text;
+    if (extra) el.insertAdjacentHTML('beforeend', extra);
+    log.append(el); scroll(); return el;
+  };
+  const lock = (msg) => {
+    state.closed = true; form.q.disabled = true; $('button', form).disabled = true;
+    if (msg) push('note', msg);
+  };
+
+  const sideIntro = () => {
+    side.innerHTML = `<div class="card-head"><h3>How this works</h3></div><div class="card-body">
+      <ol class="steps-list">
+        <li>The assistant searches the ${esc(product.name)} documentation for your question.</li>
+        <li>If the documentation answers it, you get the steps with links to the sources.</li>
+        <li>If not, or if someone needs to act (access, licences, settings, a fault), it prepares a support request with your conversation attached.</li>
+      </ol>
+      <p class="small muted">Prefer to skip the assistant? <a href="#" id="direct">Raise a support request directly</a>.</p></div>`;
+    $('#direct').onclick = (e) => { e.preventDefault(); ticketForm(null, 'direct'); };
+  };
+
+  const ticketForm = (draft, why) => {
+    const d = draft || { title: '', description: '', category: 'how-to', urgency: 'medium' };
+    const intro = {
+      escalate: 'The documentation doesn\'t cover this, or someone needs to act on it. Check the request below and submit it.',
+      unsolved: 'Sorry that didn\'t solve it. The assistant drafted a request for the support team; edit anything that\'s off.',
+      direct: 'Describe the problem for the support team.',
+    }[why];
+    side.innerHTML = `<div class="card-head"><h3>Support request</h3></div>
+      <form class="card-body form" id="sup-form">
+        <div class="callout">${esc(intro)}</div>
+        <label>Short summary <input name="title" required minlength="3" maxlength="200" value="${esc(d.title)}"></label>
+        <div class="row">
+          <label>Type of problem <select name="category">${SUPPORT_CATEGORIES.map(([v, l]) => `<option value="${v}"${v === d.category ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+          <label>Urgency <select name="urgency">${options('urgency', d.urgency)}</select></label>
+        </div>
+        <label>Details <textarea name="description" maxlength="10000" style="min-height:140px">${esc(d.description)}</textarea></label>
+        ${state.sessionId && why !== 'direct' ? '<div class="small muted">Your conversation with the assistant is attached to the request.</div>' : ''}
+        <div class="actions"><button class="btn primary" type="submit">Submit support request</button>
+          ${why === 'direct' ? '<button class="btn" type="button" id="back">Back</button>' : ''}</div>
+      </form>`;
+    $('#back')?.addEventListener('click', sideIntro);
+    const f = $('#sup-form');
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      guarded($('button[type=submit]', f), async () => {
+        const details = { product: key, urgency: f.urgency.value, category: f.category.value };
+        if (state.sessionId && why !== 'direct') details.session_id = state.sessionId;
+        const t = await api('support/tickets', { method: 'POST', body: { title: f.title.value, description: f.description.value, details } });
+        toast(`${t.number} submitted. It's now with the support workflow.`);
+        go(`ticket/support/${t.id}`);
+      });
+    });
+    f.title.focus();
+  };
+
+  const feedback = () => {
+    const el = push('note', '');
+    el.innerHTML = `<div class="actions" style="justify-content:center">
+      <button class="btn small primary" data-fb="yes">✓ This solved it</button>
+      <button class="btn small" data-fb="no">I still need help</button></div>`;
+    $$('[data-fb]', el).forEach((b) => b.addEventListener('click', () => guarded(b, async () => {
+      if (b.dataset.fb === 'yes') {
+        await api(`support/sessions/${state.sessionId}/resolve`, { method: 'POST' });
+        el.remove();
+        lock('Glad that helped. Nothing was raised.');
+        side.innerHTML = `<div class="card-body"><h3 style="margin-top:0">Resolved</h3>
+          <p class="muted">No ticket was needed.</p><a class="btn" href="#/support/${esc(key)}" onclick="setTimeout(render)">Ask something else</a></div>`;
+      } else {
+        el.remove();
+        ticketForm(state.draft, 'unsolved');
+      }
+    })));
+  };
+
+  const send = async (text) => {
+    text = text.trim();
+    if (state.busy || state.closed || !text) return;
+    state.busy = true; $('#chips').style.display = 'none';
+    $$('[data-fb]', log).forEach((b) => b.closest('.msg')?.remove());
+    push('user', text);
+    form.q.value = ''; $('button', form).disabled = true;
+    const thinking = push('note', 'Checking the documentation…');
+    try {
+      const res = await api('support/chat', { method: 'POST', body: { product: key, message: text, session_id: state.sessionId } });
+      thinking.remove();
+      state.sessionId = res.session_id; state.draft = res.ticket_draft;
+      push('assistant', res.message, sourceLinks(res.sources));
+      if (res.decision === 'answer') feedback();
+      else if (res.decision === 'escalate') ticketForm(res.ticket_draft, 'escalate');
+    } catch (e) { thinking.remove(); push('note', e.message); }
+    finally { state.busy = false; if (!state.closed) { $('button', form).disabled = false; form.q.focus(); } }
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); send(form.q.value); });
+  form.q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(form.q.value); } });
+  $$('#chips .chip').forEach((c) => c.addEventListener('click', () => send(c.textContent)));
+  sideIntro();
+}
+
+function triageCard(t) {
+  const verdict = { answer: 'Answered from the documentation, but the requester still needed help',
+                    escalate: 'Not covered by the documentation, or needs action', clarify: 'Stopped while clarifying' }[t.assistant_verdict] || '';
+  return `<div class="card"><div class="card-head"><h2>Support assistant conversation</h2>
+      ${verdict ? `<span class="tag">${esc(verdict)}</span>` : ''}</div>
+    <div class="card-body chat-log" style="max-height:none">
+      ${(t.conversation || []).map((m) => `<div class="msg ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.content)}${sourceLinks(m.sources)}</div>`).join('')}
+    </div></div>`;
+}
+
+// ── Support products (admin) ─────────────────────────────────────────────────
+
+async function viewSupportAdmin() {
+  const [products, stats, status] = await Promise.all([
+    api('support/products?include_inactive=true'), api('support/stats'), api('support/status').catch(() => ({})),
+  ]);
+  const st = Object.fromEntries(stats.map((s) => [s.key, s]));
+  const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '—');
+  main.innerHTML = `
+    <div class="page-head"><div><h1>Support products</h1>
+      <p class="muted">Applications employees can get support for. The assistant answers from each one's documentation before a ticket is raised.</p></div>
+      <a class="btn primary" href="#/support/new">New product</a></div>
+    <div class="callout" style="margin-bottom:16px">
+      Chat model: <b>${esc(status.chat_model || 'not configured')}</b> ·
+      Embeddings: <b>${esc(status.embedding_model || 'not configured')}</b> ·
+      Vector store: <span class="dot-status ${status.vector_store_reachable ? 'on' : 'off'}"></span><b>${esc(status.vector_store || 'not configured')}</b>${status.vector_store && !status.vector_store_reachable ? ' (unreachable)' : ''}
+    </div>
+    <div class="card"><div class="table-wrap"><table><thead><tr>
+      <th>Product</th><th>Documentation</th><th>Conversations (30 days)</th><th>Solved by assistant</th><th>Became tickets</th><th>Status</th></tr></thead><tbody>
+      ${products.map((p) => { const s = st[p.key] || {}; return `<tr class="rowlink" data-href="support/${esc(p.key)}">
+        <td><div style="font-weight:600">${esc(p.name)}</div><div class="muted small mono">${esc(p.key)}</div></td>
+        <td><span class="dot-status ${p.index_status === 'ready' ? 'on' : p.index_status === 'failed' ? 'off' : ''}"></span>${esc(INDEX_LABEL[p.index_status])}
+          <div class="muted small">${p.doc_count} pages · ${p.chunk_count} passages${p.indexed_at ? ` · ${ago(p.indexed_at)}` : ''}</div></td>
+        <td>${s.conversations ?? 0}</td><td>${s.resolved_by_ai ?? 0} <span class="muted small">${pct(s.resolved_by_ai, s.conversations)}</span></td>
+        <td>${s.escalated ?? 0} <span class="muted small">${pct(s.escalated, s.conversations)}</span></td>
+        <td><span class="dot-status ${p.active ? 'on' : 'off'}"></span>${p.active ? 'Visible' : 'Hidden'}</td></tr>`; }).join('')
+      || '<tr><td colspan="6" class="empty">No products yet.</td></tr>'}
+    </tbody></table></div></div>`;
+  bindRowLinks();
+}
+
+async function viewSupportProductForm(key) {
+  const isNew = key === 'new';
+  const p = isNew ? { key: '', name: '', description: '', seed_urls: [], scope: '', max_pages: 40, guidance: '', active: true, documents: [] }
+    : await api(`support/products/${key}`);
+  main.innerHTML = `
+    <div class="page-head"><div><a href="#/support" class="small">← Support products</a>
+      <h1 style="margin-top:6px">${isNew ? 'New support product' : esc(p.name)}</h1></div></div>
+    <div class="split" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)">
+      <form class="card card-body form" id="prod-form">
+        <div class="row"><label>Name <input name="name" required minlength="2" maxlength="80" value="${esc(p.name)}"></label>
+          <label>Key <input name="key" required pattern="[a-z][a-z0-9-]{1,47}" value="${esc(p.key)}" ${isNew ? '' : 'readonly'}></label></div>
+        <label>Description <span class="hint">shown to employees</span><input name="description" maxlength="300" value="${esc(p.description)}"></label>
+        <label>Documentation URLs <span class="hint">one per line; the crawler starts here and follows links</span>
+          <textarea name="seed_urls" style="min-height:140px" class="mono small">${esc(p.seed_urls.join('\n'))}</textarea></label>
+        <div class="row">
+          <label>Only follow links under <span class="hint">URL prefix; empty = site + first path segment</span>
+            <input name="scope" maxlength="300" value="${esc(p.scope)}" placeholder="https://help.example.com/en/articles/"></label>
+          <label>Max pages <input type="number" name="max_pages" min="1" max="300" value="${p.max_pages}"></label></div>
+        <label>Service desk guidance <span class="hint">your organisation's rules; they override the public documentation (e.g. who gets licences, what is disabled)</span>
+          <textarea name="guidance" maxlength="20000" style="min-height:120px">${esc(p.guidance)}</textarea></label>
+        <label class="inline"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Visible to employees</label>
+        <div class="actions"><button class="btn primary" type="submit">${isNew ? 'Create product' : 'Save changes'}</button></div>
+        <div class="small muted">Changes to URLs or guidance take effect after re-indexing.</div>
+      </form>
+      <aside class="grid" style="align-content:start">
+        ${isNew ? '<div class="card card-body muted">Save the product, then index its documentation.</div>' : `
+        <div class="card"><div class="card-head"><h3>Documentation index</h3><button class="btn small primary" id="reindex">Re-index now</button></div>
+          <div class="card-body" id="idx"></div></div>
+        <div class="card"><div class="card-head"><h3>Indexed pages</h3><span class="muted small">${p.documents.length}</span></div>
+          <div style="max-height:420px;overflow:auto">${p.documents.map((d) => `<div class="kb-item">
+            ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" style="font-weight:600">${esc(d.title)}</a>` : `<b>${esc(d.title)}</b>`}
+            <div class="muted small">${d.chunks} passages · ${Math.round(d.chars / 1000)}k characters</div></div>`).join('') || '<div class="empty">Nothing indexed yet.</div>'}</div></div>`}
+      </aside>
+    </div>`;
+  const form = $('#prod-form');
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    guarded($('button[type=submit]', form), async () => {
+      const body = { key: form.key.value.trim(), name: form.name.value.trim(), description: form.description.value.trim(),
+        seed_urls: form.seed_urls.value.split('\n').map((u) => u.trim()).filter(Boolean), scope: form.scope.value.trim(),
+        max_pages: +form.max_pages.value, guidance: form.guidance.value, active: form.active.checked };
+      await api(isNew ? 'support/products' : `support/products/${p.key}`, { method: isNew ? 'POST' : 'PUT', body });
+      toast(`${body.name} saved`);
+      if (isNew) go(`support/${body.key}`); else render();
+    });
+  });
+  if (isNew) return;
+  const here = location.hash;
+  const showIdx = (q) => {
+    $('#idx').innerHTML = `<div><span class="dot-status ${q.index_status === 'ready' ? 'on' : q.index_status === 'failed' ? 'off' : ''}"></span>
+      <b>${esc(INDEX_LABEL[q.index_status])}</b> ${q.index_status === 'running' ? '<span class="spin"></span>' : ''}</div>
+      <div class="muted small" style="margin-top:6px">${esc(q.index_message || '')}</div>
+      ${q.indexed_at ? `<div class="muted small">Last indexed ${fmtDate(q.indexed_at)}</div>` : ''}`;
+    $('#reindex').disabled = q.index_status === 'running';
+  };
+  showIdx(p);
+  const poll = async () => {
+    if (location.hash !== here) return;
+    const q = await api(`support/products/${p.key}`);
+    if (location.hash !== here) return;
+    if (q.index_status === 'running') { showIdx(q); setTimeout(poll, 3000); } else render();
+  };
+  if (p.index_status === 'running') setTimeout(poll, 3000);
+  $('#reindex').onclick = (e) => guarded(e.target, async () => {
+    await api(`support/products/${p.key}/reindex`, { method: 'POST' });
+    toast('Indexing started. It takes a minute or two.');
+    showIdx({ ...p, index_status: 'running', index_message: 'Starting' });
+    setTimeout(poll, 2000);
+  });
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
