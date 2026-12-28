@@ -47,6 +47,7 @@ TICKET_SERVICES = {
     "incident": os.environ.get("INCIDENT_URL", "http://incident:8000"),
     "request": os.environ.get("REQUEST_URL", "http://request:8000"),
     "change": os.environ.get("CHANGE_URL", "http://change:8000"),
+    "support": os.environ.get("SUPPORT_URL", "http://support:8000"),
 }
 
 SCHEMA_SQL = """
@@ -118,7 +119,7 @@ app, pool = service_app("Workflow engine", "workflow", SCHEMA_SQL, on_startup=se
 
 
 class StartIn(BaseModel):
-    ticket_type: Literal["incident", "request", "change"]
+    ticket_type: Literal["incident", "request", "change", "support"]
     ticket_id: int
     ticket_number: str
     title: str

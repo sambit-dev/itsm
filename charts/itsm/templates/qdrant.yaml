@@ -1,0 +1,104 @@
+{{- /* Bundled Qdrant: the vector store for support documentation (support service). */}}
+{{- if .Values.qdrant.enabled }}
+{{- $q := .Values.qdrant }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "itsm.fullname" . }}-qdrant
+  labels:
+    {{- include "itsm.labels" (dict "ctx" $ "component" "qdrant") | nindent 4 }}
+spec:
+  selector:
+    {{- include "itsm.selectorLabels" (dict "ctx" $ "component" "qdrant") | nindent 4 }}
+  ports:
+    - name: http
+      port: 6333
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "itsm.fullname" . }}-qdrant
+  labels:
+    {{- include "itsm.labels" (dict "ctx" $ "component" "qdrant") | nindent 4 }}
+spec:
+  serviceName: {{ include "itsm.fullname" . }}-qdrant
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "itsm.selectorLabels" (dict "ctx" $ "component" "qdrant") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "itsm.labels" (dict "ctx" $ "component" "qdrant") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: qdrant
+          image: "{{ $q.image.repository }}:{{ $q.image.tag }}"
+          imagePullPolicy: {{ $q.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 6333
+          env:
+            - name: QDRANT__SERVICE__API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itsm.secretName" . }}
+                  key: QDRANT_API_KEY
+            - name: QDRANT__TELEMETRY_DISABLED
+              value: "true"
+            - name: QDRANT__STORAGE__STORAGE_PATH
+              value: /qdrant/storage
+            - name: QDRANT__STORAGE__SNAPSHOTS_PATH
+              value: /qdrant/storage/snapshots
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $q.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: data
+              mountPath: /qdrant/storage
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if not $q.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+  {{- if $q.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "itsm.selectorLabels" (dict "ctx" $ "component" "qdrant") | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if $q.persistence.storageClass }}
+        storageClassName: {{ $q.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $q.persistence.size }}
+  {{- end }}
+{{- end }}

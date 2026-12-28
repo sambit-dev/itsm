@@ -26,9 +26,11 @@ class TicketKind:
     label: str                      # "Incident"
     details_model: type[BaseModel]  # type-specific fields
     priority: Callable[[BaseModel], str] | None = None  # -> "P1".."P4"
-    # Optional async hook (details, pool) -> (stored details dict, priority); overrides
+    # Optional async hook (details, pool, caller) -> (stored details dict, priority); overrides
     # details_model.model_dump + priority, e.g. to validate against a request template.
-    prepare: Callable[[BaseModel, object], Awaitable[tuple[dict, str]]] | None = None
+    prepare: Callable[[BaseModel, object, "Caller"], Awaitable[tuple[dict, str]]] | None = None
+    # Optional async hook (ticket row, pool, caller) run after the ticket and its workflow exist.
+    after_create: Callable[[dict, object, "Caller"], Awaitable[None]] | None = None
     extra_schema_sql: str = ""
     on_startup: Callable[[object], Awaitable[None]] | None = None
 
@@ -101,7 +103,7 @@ def build_ticket_service(kind: TicketKind):
     async def create_ticket(body: NewTicket, caller: Caller = Depends(get_caller)):  # type: ignore[valid-type]
         require_perm(caller, "ticket.create")
         if kind.prepare:
-            details, priority = await kind.prepare(body.details, pool)
+            details, priority = await kind.prepare(body.details, pool, caller)
         else:
             details, priority = body.details.model_dump(mode="json"), kind.priority(body.details)
         async with pool.connection() as conn:
@@ -124,6 +126,11 @@ def build_ticket_service(kind: TicketKind):
                 await conn.execute(f"DELETE FROM {s}.tickets WHERE id = %s", (row["id"],))
             raise HTTPException(503, "The workflow engine is unavailable, so the ticket was not created. Please try again.")
         log.info("%s %s raised by %s", kind.label, row["number"], caller.username)
+        if kind.after_create:
+            try:
+                await kind.after_create(row, pool, caller)
+            except Exception as e:  # the ticket exists; don't fail the request over bookkeeping
+                log.error("after_create for %s failed: %s", row["number"], e)
         return present(await load(row["id"], caller))
 
     @app.get("/tickets")

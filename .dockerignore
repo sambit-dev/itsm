@@ -5,3 +5,5 @@
 k8s
 scripts
 *.md
+frontend/node_modules
+frontend/dist

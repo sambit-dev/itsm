@@ -34,6 +34,12 @@ services:
   assistant:
     replicaCount: 1
     resources: {}
+  # Support requests + the support assistant (documentation crawling, embeddings, chat).
+  support:
+    replicaCount: 1
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 512Mi }
 
 # Used when a service sets no resources of its own.
 resources:
@@ -93,6 +99,36 @@ assistant:
     # JSON merged into every request, e.g. '{"chat_template_kwargs": {"enable_thinking": false}}'
     extraBody: ""
     timeoutSeconds: 180
+
+# Support requests (user portal): employees describe a problem with a product (e.g. ChatGPT);
+# the assistant answers from that product's documentation, and only unresolved problems
+# become SUP tickets. Uses the chat model above plus an embeddings model on the same API
+# and Qdrant as the vector store. Documentation pages are fetched from the internet, so the
+# support pods need outbound HTTPS to the documentation sites.
+# The template assistant uses the same embeddings model (and Qdrant) to search existing
+# templates and past tickets for the admin's intent; without it, it drafts from the chat alone.
+support:
+  embeddingModel: ""       # e.g. qwen3-embedding-0.6b (OpenAI-compatible /embeddings)
+
+# Vector store for the support documentation and the template assistant's intent search.
+qdrant:
+  enabled: true            # bundled single-node Qdrant (StatefulSet + PVC)
+  externalUrl: ""          # used when enabled is false, e.g. http://qdrant.vector:6333
+  apiKey: ""               # generated (and kept) when empty; also sent to an external Qdrant
+  collection: itsm_support_docs
+  # Template assistant: existing templates + recent tickets, for intent search.
+  templateCollection: itsm_template_intents
+  image:
+    repository: qdrant/qdrant
+    tag: v1.20.0
+    pullPolicy: IfNotPresent
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClass: ""
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 1Gi }
 
 # Bundled PostgreSQL (single-replica StatefulSet). Disable to use an external database.
 postgresql:

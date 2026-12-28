@@ -75,5 +75,5 @@ python3 -c 'import json
 for u in json.load(open(".secrets/users.json")): print("   %-9s %-7s %s" % (u["role"], u["username"], u["password"]))'
 
 echo ">> Open http://localhost:3002"
-(sleep 2; open http://localhost:3002) &
+[[ -n ${NO_OPEN:-} ]] || (sleep 2; open http://localhost:3002) &
 exec kubectl --context "$CTX" -n "$NS" port-forward "svc/$RELEASE-portal" 3002:80

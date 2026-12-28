@@ -32,12 +32,12 @@ class Session:
         if login:
             self.me = self.call("POST", "/auth/login", {"username": username, "password": password})
 
-    def call(self, method, path, body=None, expect=None):
+    def call(self, method, path, body=None, expect=None, timeout=30):
         req = urllib.request.Request(BASE + path, method=method,
                                      data=None if body is None else json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})
         try:
-            with self.opener.open(req, timeout=30) as r:
+            with self.opener.open(req, timeout=timeout) as r:
                 status, data = r.status, json.loads(r.read() or b"null")
         except urllib.error.HTTPError as e:
             status, data = e.code, json.loads(e.read() or b"null")
@@ -47,8 +47,8 @@ class Session:
             raise AssertionError(f"{method} {path} -> {status}: {data}")
         return data
 
-    def api(self, method, path, body=None, expect=None):
-        return self.call(method, "/api/" + path, body, expect)
+    def api(self, method, path, body=None, expect=None, timeout=30):
+        return self.call(method, "/api/" + path, body, expect, timeout)
 
 
 def check(ok, msg):
@@ -214,7 +214,7 @@ user.api("GET", "assistant/status", expect=403)
 if st.get("reachable"):
     res = admin.api("POST", "assistant/template-chat", {"messages": [{"role": "user", "content":
         "A form to request access to a shared network drive: drive path, read-only or read-write, "
-        "until when, and a checkbox confirming the line manager agreed."}]})
+        "until when, and a checkbox confirming the line manager agreed."}]}, timeout=300)
     tpl = res.get("template")
     check(bool(tpl), f"assistant proposed a valid template: {tpl and tpl['key']} with "
                      f"{tpl and len(tpl['fields'])} fields ({', '.join(f['type'] for f in tpl['fields']) if tpl else res})")
@@ -225,9 +225,38 @@ if st.get("reachable"):
         res2 = admin.api("POST", "assistant/template-chat", {"draft": tpl, "messages": [
             {"role": "user", "content": "A form to request access to a shared network drive"},
             {"role": "assistant", "content": res["reply"]},
-            {"role": "user", "content": "Also add a required field for the employee ID."}]})
+            {"role": "user", "content": "Also add a required field for the employee ID."}]}, timeout=300)
         t2 = res2.get("template")
         check(bool(t2) and len(t2["fields"]) == len(tpl["fields"]) + 1, "follow-up edit adds exactly one field")
+    if st.get("intent", {}).get("enabled"):
+        it = res.get("intent") or {}
+        check(it.get("available") is not False and isinstance(it.get("templates"), list),
+              f"chat reply carries the intent analysis (closest: "
+              f"{[(t['key'], t['score']) for t in it.get('templates', [])]}, tickets: {len(it.get('tickets', []))})")
+        synced = admin.api("POST", "assistant/intent/sync", timeout=300)
+        check(not synced["error"] and synced["templates"] >= 7, f"intent index holds {synced['templates']} templates, "
+                                                                f"{synced['tickets']} tickets")
+        dup = admin.api("POST", "assistant/template-chat", {"messages": [{"role": "user", "content":
+              "A form for employees to get VPN remote access to the corporate network, with an access profile "
+              "and start and end dates."}]}, timeout=300)
+        di = dup.get("intent") or {}
+        check(di.get("duplicate_of") == "vpn-access", f"near-duplicate of the VPN form is detected "
+              f"({di.get('duplicate_of')}, {[(t['key'], t['score']) for t in di.get('templates', [])]})")
+        check(dup.get("template") is None or dup["template"]["key"] == "vpn-access",
+              f"assistant doesn't create a second VPN form ({dup.get('template') and dup['template']['key']}): "
+              f"{dup['reply'][:160]}")
+        ext = admin.api("POST", "assistant/template-chat", {"messages": [
+            {"role": "user", "content": "A form for employees to get VPN remote access to the corporate network, "
+                                        "with an access profile and start and end dates."},
+            {"role": "assistant", "content": dup["reply"]},
+            {"role": "user", "content": "Extend the existing one: add a required field for the device type "
+                                        "(company laptop or personal device)."}]}, timeout=300)
+        et = ext.get("template")
+        check(bool(et) and et["key"] == "vpn-access" and ext.get("existing"),
+              f"'extend it' drafts an update of vpn-access ({et and et['key']}, existing={ext.get('existing')}, "
+              f"{et and len(et['fields'])} fields)")
+    else:
+        print(f"  SKIP intent search off ({st.get('intent')})")
 else:
     print(f"  SKIP model not reachable ({st})")
 
@@ -292,6 +321,57 @@ if os.environ.get("MOCK_OIDC_LOCAL"):
     check(all(p["id"] != idp_id for p in Session(login=False).call("GET", "/auth/providers")), "disabled provider hidden")
 else:
     print("\n10. Single sign-on: SKIP (start scripts/sso-test/mock-oidc.sh and set MOCK_OIDC_LOCAL)")
+
+print("\n11. Support requests and the support assistant")
+products = {p["key"]: p for p in user.api("GET", "support/products")}
+check("chatgpt" in products, f"ChatGPT is offered for support ({', '.join(products)})")
+user.api("GET", "support/stats", expect=403)
+user.api("POST", "support/products", {"key": "x-test", "name": "X test"}, expect=403)
+direct = user.api("POST", "support/tickets", {"title": "[e2e] ChatGPT seat for a new joiner",
+                  "description": "Please add a seat.", "details": {"product": "chatgpt", "urgency": "low", "category": "access-licence"}})
+check(direct["status"] == "pending_approval" and direct["priority"] == "P4" and direct["number"].startswith("SUP"),
+      f"{direct['number']} raised directly enters the workflow ({direct['status']}, {direct['priority']})")
+check(task_for(sec, direct["number"]) is not None, f"{direct['number']} is in the security queue")
+user.api("POST", "support/tickets", {"title": "[e2e] x", "details": {"product": "nope"}}, expect=422)
+if products.get("chatgpt", {}).get("index_status") == "ready":
+    ans = user.api("POST", "support/chat", {"product": "chatgpt", "message": "How do I create an agent?"}, timeout=240)
+    print(f"     decision={ans['decision']} sources={[s['title'] for s in ans['sources']]}\n     reply: {ans['message'][:220]}")
+    check(ans["decision"] in ("answer", "clarify") and (ans["decision"] != "answer" or ans["sources"]),
+          "a documented how-to question is answered from the documentation (with sources) or clarified")
+    sec.api("POST", f"support/sessions/{ans['session_id']}/resolve", expect=404)
+    user.api("POST", f"support/sessions/{ans['session_id']}/resolve")
+    user.api("POST", "support/chat", {"product": "chatgpt", "message": "thanks", "session_id": ans["session_id"]}, expect=409)
+    esc = user.api("POST", "support/chat", {"product": "chatgpt", "message":
+                   "Please give me a ChatGPT Enterprise licence, my manager approved it."}, timeout=240)
+    print(f"     decision={esc['decision']} draft={esc['ticket_draft']['title']!r}")
+    check(esc["decision"] == "escalate", "a licence request is escalated to the support team")
+    t = user.api("POST", "support/tickets", {"title": esc["ticket_draft"]["title"], "description": esc["ticket_draft"]["description"],
+                 "details": {"product": "chatgpt", "urgency": esc["ticket_draft"]["urgency"],
+                             "category": esc["ticket_draft"]["category"], "session_id": esc["session_id"]}})
+    conv = t["details"].get("ai_triage", {}).get("conversation", [])
+    check(len(conv) == 2 and conv[0]["role"] == "user", f"{t['number']} carries the assistant conversation ({len(conv)} messages)")
+    net.api("POST", "support/tickets", {"title": "[e2e] steal", "details": {"product": "chatgpt", "session_id": esc["session_id"]}},
+            expect=422)
+    user.api("POST", "support/tickets", {"title": "[e2e] again", "details": {"product": "chatgpt", "session_id": esc["session_id"]}},
+             expect=409)
+    st = {s["key"]: s for s in admin.api("GET", "support/stats")}["chatgpt"]
+    check(st["resolved_by_ai"] >= 1 and st["escalated"] >= 1, f"stats count solved and escalated conversations: {st}")
+    ast = admin.api("GET", "assistant/status")
+    if ast.get("reachable") and ast.get("intent", {}).get("enabled"):
+        # Escalated support tickets are evidence for the template assistant: unmet demand for a form.
+        admin.api("POST", "assistant/intent/sync", timeout=300)
+        res = admin.api("POST", "assistant/template-chat", {"messages": [{"role": "user", "content":
+              "A request form for ChatGPT Enterprise licences"}]}, timeout=300)
+        it = res.get("intent") or {}
+        nums = [x["number"] for x in it.get("tickets", [])]
+        check(t["number"] in nums, f"template assistant finds the escalated {t['number']} as evidence "
+                                   f"({[(x['number'], x['score']) for x in it.get('tickets', [])][:4]})")
+        print("     intent:", it.get("summary"), "| based on:",
+              [x["number"] for x in it.get("tickets", []) if x["used"]] + [x["key"] for x in it.get("templates", []) if x["used"]])
+        if res.get("template"):
+            print("     fields:", [f["label"] for f in res["template"]["fields"]])
+else:
+    print(f"  SKIP assistant checks: ChatGPT documentation index is {products.get('chatgpt', {}).get('index_status')}")
 
 print(f"\n{'ALL PASSED' if not failures else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)

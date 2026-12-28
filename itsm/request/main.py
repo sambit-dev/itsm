@@ -53,7 +53,7 @@ async def seed_templates(pool):
                  Jsonb([f.model_dump() for f in spec.fields])))
 
 
-async def prepare(details: RequestDetails, pool) -> tuple[dict, str]:
+async def prepare(details: RequestDetails, pool, caller=None) -> tuple[dict, str]:
     async with pool.connection() as conn:
         tpl = await (await conn.execute(
             "SELECT * FROM request.templates WHERE key = %s AND active", (details.template,))).fetchone()
