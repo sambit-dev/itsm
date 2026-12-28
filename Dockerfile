@@ -8,6 +8,19 @@
 #   JWT_SECRET     portal session signing key (portal only)
 #   SEED_USERS     JSON list of initial accounts (portal only)
 #   *_URL          service addresses (portal and workflow), see charts/itsm or compose.yaml
+
+# ── Front end: React portal built with Vite (static files only, served by the portal) ──
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+# Optional extra root CAs (e.g. a corporate TLS-inspection proxy) for npm.
+COPY certs/ /certs/
+RUN cat /certs/*.crt > /certs/extra.pem 2>/dev/null || true
+ENV NODE_EXTRA_CA_CERTS=/certs/extra.pem
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12-slim
 
 ARG VERSION=0.1.0
@@ -31,6 +44,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY itsm ./itsm
+COPY --from=web /web/dist ./itsm/portal/static
 
 # Numeric UID so platforms that enforce runAsNonRoot (and OpenShift's random UIDs) accept it.
 RUN useradd -u 10001 -m app

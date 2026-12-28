@@ -74,6 +74,15 @@ Admin portal → *Request templates* → *Create with AI assistant*. Describe th
 
 The preview shows the intent the model understood, the closest forms and the similar tickets with their match scores, marking the ones the draft is based on. Ticket evidence is used only for admins who may see every ticket (`ticket.view_all`). Without an embeddings model the assistant drafts from the chat alone. The thresholds are calibrated for `qwen3-embedding-0.6b`; another model needs its own (`INTENT_DUPLICATE_SCORE`, `INTENT_DUPLICATE_MARGIN`, `INTENT_RELATED_SCORE`, `INTENT_TICKET_SCORE`); force a re-sync with `POST /api/assistant/intent/sync`.
 
+## Front end
+The portals and the sign-in page are a React app in `frontend/` (Vite, plain JSX, no other runtime dependencies). The image builds it in a Node stage of the `Dockerfile` and serves the output from `itsm/portal/static` (generated, not in git); the portal service still decides which page each team gets, and routes stay hash-based (`/portal/<team>#/ticket/request/12`).
+
+- `src/App.jsx`: top bar, navigation filtered by permission, route table
+- `src/views/`: one file per area (new ticket, ticket lists and queues, ticket detail, knowledge, support, request templates, admin)
+- `src/lib/`: API client (`api()` → `/api/<service>/…`), hooks (`useAsync`, `useAction`), constants; `src/components/`: shared UI
+
+Live development against a running portal (e.g. the kind port-forward on :3002): `cd frontend && npm install && npm run dev`, then open http://localhost:5173/login (`ITSM_URL` points the proxy elsewhere). No Node on the machine: `docker run --rm -it -p 5173:5173 -v "$PWD/frontend:/web" -w /web -e ITSM_URL=http://host.docker.internal:3002 node:22-alpine sh -c 'npm i && npx vite --host'`.
+
 ## Deploy
 
 The same image runs everywhere; it is configured only through environment variables, runs as UID 10001 and works with a read-only root filesystem.

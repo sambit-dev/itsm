@@ -7,6 +7,6 @@ description: >-
   documentation (embeddings in Qdrant); a workflow engine (security approval -> network
   implementation); a knowledge base; and PostgreSQL.
 type: application
-version: 0.3.1
-appVersion: "0.3.1"
+version: 0.4.0
+appVersion: "0.4.0"
 keywords: [itsm, service-desk, incident, change-management, workflow, rbac, oidc, entra-id]

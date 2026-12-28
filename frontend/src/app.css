@@ -199,7 +199,8 @@ dl.fields dd { margin: 0; word-break: break-word; }
 .tl-icon { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: var(--surface-2); color: var(--muted); }
 .tl-icon.ok { background: var(--ok-soft); color: var(--ok); }
 .tl-icon.bad { background: var(--danger-soft); color: var(--danger); }
-.tl-icon.chat { background: var(--accent-soft); color: var(--accent); }
+/* also has .chat, so undo the chat panel's flex column and height */
+.tl-icon.chat { background: var(--accent-soft); color: var(--accent); display: grid; height: 26px; }
 .tl-note { margin-top: 4px; padding: 8px 10px; background: var(--surface-2); border-radius: 7px; white-space: pre-wrap; }
 .action-panel { border: 1px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
